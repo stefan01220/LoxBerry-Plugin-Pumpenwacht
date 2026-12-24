@@ -1,7 +1,7 @@
 <?php
 /**
  * Pumpenwaechter - Admin-Oberflaeche
- * Reiter: Einstellungen | MQTT | Einbindung in Loxone | Bilanz | Test | Logdateien
+ * Reiter: Uebersicht | Einstellungen | MQTT | Einbindung in Loxone | Bilanz | Test | Logdateien
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  *
  * WICHTIG: LBWeb::lbheader() setzt SDK-Globale - deshalb ueberall pw_-Praefix.
@@ -80,6 +80,7 @@ if ($pw_lib === '') {
     exit;
 }
 require_once $pw_lib;
+require_once __DIR__ . '/pw_uebersicht.php';
 
 $pw_meldungen = array();
 $pw_fehler = array();
@@ -294,9 +295,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$pw_fehler && $pw_pid_unbekannt &&
  * Pruefung war blind, und ein Strich sieht aus wie eine Kleinigkeit. Die
  * Uebereinstimmung von Liste, Leiste und Bereichen prueft der Reiter Test
  * nach - siehe PRUEF.REITER. */
-$pw_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-bilanz',
+$pw_reiter = array('tab-uebersicht', 'tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-bilanz',
                    'tab-test', 'tab-log');
-$pw_tab = 'tab-settings';
+$pw_tab = 'tab-uebersicht';
 if (isset($_POST['activetab']) && in_array((string) $_POST['activetab'], $pw_reiter, true)) {
     $pw_tab = (string) $_POST['activetab'];
 } elseif (isset($_GET['form']) && is_string($_GET['form'])
@@ -799,7 +800,8 @@ if ($pw_ist_post && isset($_POST['quittieren'])) {
     } else {
         $pw_fehler[] = pw_t($pw_grund === 'belegt' ? 'TEST.FEHLER_BELEGT' : 'TEST.FEHLER_SPEICHERN');
     }
-    $pw_tab = 'tab-test';
+    /* Die Uebersicht traegt denselben Knopf - wer dort quittiert, bleibt dort. */
+    if ($pw_tab !== 'tab-uebersicht') { $pw_tab = 'tab-test'; }
 }
 if ($pw_ist_post && isset($_POST['wartung_reset'])) {
     if (pw_wartung_setzen($pw_cfg)) {
@@ -872,6 +874,16 @@ if ($pw_ist_post) {
            . ($pw_ziel !== '' ? '&pumpe=' . rawurlencode($pw_ziel) : ''), true, 303);
     exit;
 }
+/* Die Karten der Uebersicht allein, fuer das Nachladen (pw.js). Es steht VOR
+ * pw_meldung_abholen(): sonst verbrauchte das Nachladen die Einmalmeldung, die
+ * fuer die Seite gedacht ist. */
+if (isset($_GET['teil']) && $_GET['teil'] === 'uebersicht') {
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Pumpenwacht: uebersicht');
+    echo pw_u_karten(pw_config(), $pw_fmt);
+    exit;
+}
 $pw_einmal = pw_meldung_abholen();
 if ($pw_einmal !== null) {
     foreach (array('meldungen', 'fehler') as $pw_ek) {
@@ -933,138 +945,10 @@ require_once __DIR__ . '/fassung.php';   // Fassung im Titel: gemeinsames Stueck
 if ($pw_frame) { LBWeb::lbheader(plugin_kopftitel(pw_t('ALLG.TITEL'), __DIR__), 'https://wiki.loxberry.de/', 'help.html'); }
 
 ?>
-<style>
-/* Hausstandard: eigener Behaelter, kein Schattenwurf, Reiter im Fluss */
-.sm-wrap { max-width: 980px; margin: 0 auto; font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; color: #333; }
-.sm-wrap, .sm-wrap *, .sm-tabs, .sm-tabs * { text-shadow: none !important; }
-.sm-wrap h2 { color: #6dac20; margin: 24px 0 10px; font-size: 1.15em; border-bottom: 2px solid #e0e0e0; padding-bottom: 6px; }
-.sm-wrap h3 { color: #4f7d17; font-size: 1.0em; font-weight: 700; margin: 16px 0 2px; }
-.sm-pumpen { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-              margin: 10px 0 0; padding: 8px 10px; background: #f2f6ec;
-              border: 1px solid #d8e4c8; border-radius: 8px; }
-.sm-kennung { color: #777; font-size: 0.85em; }
-.sm-ueberblick td a { text-decoration: none; font-weight: 600; }
-.sm-pumpen-titel { font-weight: 600; font-size: 0.9em; color: #4f7d17; margin-right: 4px; }
-.sm-pumpen-form { display: inline; margin: 0; }
-.sm-pumpe { background: #fff; border: 1px solid #c6d5b0; border-radius: 6px;
-            padding: 5px 12px; font-size: 0.92em; color: #444 !important;
-            text-decoration: none; display: inline-block; }
-.sm-pumpe.sm-active { background: #6dac20; color: #fff !important;
-                      border-color: #6dac20; font-weight: 600; }
-.sm-pumpe-knopf { padding: 5px 10px !important; font-size: 0.85em !important; }
-.sm-tabs { display: flex; gap: 4px; margin: 14px 0 0; border-bottom: 2px solid #6dac20; flex-wrap: wrap; }
-.sm-tab { background: #eee; border: 1px solid #ccc; border-bottom: 0; border-radius: 8px 8px 0 0;
-          padding: 9px 18px; font-size: 0.95em; color: #444 !important; text-decoration: none; display: inline-block; }
-.sm-tab.sm-active { background: #6dac20; color: #fff !important; border-color: #6dac20; font-weight: 600; }
-.sm-feld { margin: 14px 0; }
-.sm-feld > label { display: block; font-weight: 600; font-size: 0.9em; color: #555; margin: 0 0 4px; }
-/* Bedienelemente werden von jQuery Mobile umgebaut und bekommen einen eigenen
-   Behaelter. Begrenzt man das Feld selbst, bleibt der Behaelter breit - man
-   sieht ein schmales Feld in einem breiten weissen Kasten. Und beim
-   Auswahlfeld liegt das unsichtbare <select> ueber dem Knopf und faengt die
-   Klicks ab; wer es gestaltet, schiebt es weg. Deshalb wird ausschliesslich
-   der Behaelter begrenzt. */
-.sm-feld .ui-input-text, .sm-feld .ui-select, .sm-feld .ui-textinput { max-width: 520px; }
-.sm-feld .ui-input-text input, .sm-feld .ui-input-text textarea { font-size: 0.95em; }
-/* Ein Auswahlfeld muss man als Auswahlfeld erkennen. Mit data-role="none"
-   nimmt jQuery Mobile den Pfeil weg, und uebrig bleibt ein Kasten, der wie
-   ein Textfeld aussieht - am Geraet gemeldet, der Anwender hat die Vorlagen
-   dahinter nicht gefunden. Die Raute im SVG wird als %23 geschrieben: eine
-   rohe Raute beendet in einer CSS-Adresse den Wert. */
-.sm-wrap select {
-    appearance: none; -webkit-appearance: none; -moz-appearance: none;
-    background-image: url("data:image/svg+xml;charset=UTF-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9' viewBox='0 0 14 9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%234f7d17' stroke-width='2'/%3E%3C/svg%3E");
-    background-repeat: no-repeat; background-position: right 10px center;
-    padding-right: 32px; cursor: pointer; }
-.sm-tbl select { padding-right: 28px; background-position: right 7px center; }
-/* sm-auswahl kennzeichnet ein Auswahlfeld als solches. Sie traegt heute keine
-   eigene Gestaltung ueber die Regel darueber hinaus - sie steht da, damit die
-   Auswahlfelder auffindbar sind und eine spaetere Aenderung genau sie trifft
-   und nicht jedes select der Seite. Eine benutzte Klasse, die nirgends
-   definiert ist, meldet hausstandard_pruefen.py als Zusatzzeile - und genau
-   so ist einmal die einzige Warnung eines Plugins als nackter Fliesstext
-   dagestanden. */
-.sm-wrap .sm-auswahl { max-width: 520px; }
-.sm-hilfe { font-size: 0.85em; color: #555; margin: 4px 0 0; max-width: 640px; }
-.sm-step { border: 1px solid #ddd; border-left: 4px solid #6dac20; background: #fafafa;
-    border-radius: 6px; padding: 12px 14px; margin: 12px 0; font-size: 0.92em; line-height: 1.5; }
-.sm-tbl { border-collapse: collapse; width: 100%; margin: 8px 0; font-size: 0.9em; }
-.sm-tbl th, .sm-tbl td { border: 1px solid #ccc; padding: 5px 7px; text-align: left; vertical-align: top; }
-.sm-tbl th { background: #eef3e6; font-weight: 600; }
-/* Eine breite Tabelle bekommt ihren eigenen Rollbereich, damit die SEITE
-   nicht waagerecht rollt. */
-.sm-breit { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 10px 0; }
-.sm-breit .sm-tbl { margin: 0; min-width: 760px; }
-.sm-mono { font-family: Consolas, "Courier New", monospace; background: #f0f0f0;
-    padding: 1px 4px; border-radius: 3px; font-size: 0.94em; word-break: break-all; }
-.sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
-    overflow: auto; margin: 8px 0; }
-.sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-/* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
-   Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
-   auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
-   Hover-Farben unten sind kein Feinschliff, sondern Pflicht: fehlen sie, kommt
-   der Hover-Zustand vom Rahmen und ist unlesbar. */
-.sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
-    flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
-    align-items: center; justify-content: center; line-height: 1.25;
-    padding: 10px 14px !important; border-radius: 6px !important;
-    color: #fff !important; text-decoration: none !important; font-size: 0.92em;
-    border: 0 !important; cursor: pointer; font-weight: 600 !important;
-    text-shadow: none !important; box-shadow: none !important;
-    opacity: 1 !important; margin: 0 !important; width: auto !important; }
-/* Statuskacheln — bewusst ein anderer Name als sm-knopfreihe.
-   Beide zu verwechseln hat am 26.07.2026 die Statusanzeige zerlegt. */
-.sm-kacheln { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
-.sm-kachel { border: 1px solid #ddd; border-radius: 10px; padding: 10px 14px; min-width: 130px; }
-.sm-kachel b { display: block; font-size: 1.35em; color: #33691e; }
-
-.sm-legende { display: flex; flex-wrap: wrap; gap: 14px; margin: 10px 0 2px; font-size: 0.86em; color: #555; }
-.sm-legende span { display: inline-flex; align-items: center; gap: 6px; }
-.sm-punkt { width: 13px; height: 13px; border-radius: 3px; display: inline-block; }
-.sm-wrap .sm-btn.sm-b-lesen   { background: #6dac20 !important; }
-.sm-wrap .sm-btn.sm-b-technik { background: #546e7a !important; }
-.sm-wrap .sm-btn.sm-b-aktion  { background: #e0620d !important; }
-/* Eigene Hover- und Fokusfarben je Gruppe - sonst uebernimmt der Rahmen. */
-.sm-wrap .sm-btn.sm-b-lesen:hover,   .sm-wrap .sm-btn.sm-b-lesen:focus   { background: #5c9219 !important; color: #fff !important; }
-.sm-wrap .sm-btn.sm-b-technik:hover, .sm-wrap .sm-btn.sm-b-technik:focus { background: #435962 !important; color: #fff !important; }
-.sm-wrap .sm-btn.sm-b-aktion:hover,  .sm-wrap .sm-btn.sm-b-aktion:focus  { background: #b84f0a !important; color: #fff !important; }
-.sm-punkt.sm-b-lesen   { background: #6dac20; }
-.sm-punkt.sm-b-technik { background: #546e7a; }
-.sm-punkt.sm-b-aktion  { background: #e0620d; }
-/* Reiterinhalte: nur der aktive ist sichtbar.
-   Ohne diese zwei Zeilen stehen alle Reiter untereinander.
-   MIT ihnen und OHNE serverseitiges sm-active ist die Seite dagegen
-   vollstaendig leer, sobald das Skript nicht laeuft - genau das war bis
-   07.08.2026 der Fall. Die Klasse gehoert deshalb schon ins ausgelieferte
-   HTML, siehe die Reiterleiste weiter unten. */
-.sm-seite { display: none; padding-top: 4px; }
-.sm-seite.sm-active { display: block; }
-.sm-hinweis { border: 1px solid #cfe3b0; background: #f2f8ea; border-radius: 6px;
-    padding: 10px 12px; margin: 12px 0; font-size: 0.9em; }
-.sm-warnung { border: 1px solid #f0c9a0; background: #fdf4ec; border-radius: 6px;
-    padding: 10px 12px; margin: 12px 0; font-size: 0.9em; }
-.sm-an  { color: #1a7f1a; font-weight: 700; }
-.sm-aus { color: #b00000; font-weight: 700; }
-.sm-strich { color: #777; font-weight: 700; }
-/* Ergaenzung (Verbesserungsbau 30.09.2026, nicht aus der Vorlage): X-2 markiert
-   ein beanstandetes Feld. */
-.sm-wrap input.sm-beanstandet, .sm-wrap select.sm-beanstandet { border: 2px solid #b00000 !important; background: #fff5f4 !important; }
-/* Ergaenzung (Welle Bild, Entscheidung 45): Bild der Bausteine aus dem gemeinsamen Musterprojekt. */
-.sm-bild { margin: 12px 0; }
-.sm-bild img { max-width: 100%; height: auto; border: 1px solid #ccc; border-radius: 4px; background: #fff; }
-.sm-bild figcaption { font-size: .9em; color: #555; margin-top: 4px; }
-/* Welle Bild 15 (1.0.12): Abschnitte, Schritte und Hinweise je Baustein-Liste. */
-.sm-step h4.sm-h4 { color: #4f7d17; font-size: 0.98em; font-weight: 700; margin: 22px 0 4px;
-    padding-top: 10px; border-top: 1px solid #e0e0e0; }
-.sm-schritte { margin: 6px 0 0 18px; padding: 0; }
-.sm-schritte li { margin: 3px 0; }
-/* Gruppe 5 / MQTT (1.0.14): Kopierknopf der Namenstabelle, zugeklappter HTTP-Weg. */
-button.sm-kopie { font-size: 0.8em; padding: 1px 6px; margin-left: 4px; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; color: #333; cursor: pointer; }
-details > summary { cursor: pointer; font-weight: 600; color: #4f7d17; margin: 8px 0 6px; }
-</style>
+<link rel="stylesheet" href="pw.css?v=<?= (int) @filemtime(__DIR__ . '/pw.css') ?>">
 <div class="sm-wrap">
-<h1 style="font-size:1.4em;margin:10px 0 0;"><?= pw_e(pw_t('ALLG.TITEL')) ?> <span style="font-size:0.62em;color:#777;font-weight:400;"><?= pw_e(pw_fassung()) ?></span></h1>
+<?php /* Titel und Fassung stehen in der Kopfzeile von LoxBerry; hier nur ohne sie. */
+if (!$pw_frame) { ?><h1><?= pw_e(pw_t('ALLG.TITEL')) ?> <?= pw_e(pw_fassung()) ?></h1><?php } ?>
 
 <?php if (pw_sprache_fehlt()) { ?><div class="sm-warnung"><?= pw_sprache_notfall() ?></div><?php } ?>
 <?php /* Die Meldungen kommen seit 1.0.4 aus der Einmalmeldung und sind
@@ -1079,76 +963,8 @@ pw_lade_melden($pw_lade); ?>
 
 <?= sicherung_lade_kasten(pw_lade_b(true), isset($pw_lade) ? $pw_lade : pw_lade_beanstandungen(),
         '<input data-role="none" type="hidden" name="fmt" value="' . pw_e($pw_fmt) . '"><input data-role="none" type="hidden" name="activetab" value="' . pw_e($pw_tab) . '">') ?>
-<div class="sm-kacheln">
-  <div class="sm-kachel"><?= pw_t('KOPF.PUMPE') ?><b class="<?= $pw_felder['laeuft'] === 1 ? 'sm-an' : ($pw_felder['laeuft'] === 0 ? '' : 'sm-aus') ?>"><?=
-      $pw_felder['laeuft'] === 1 ? pw_t('KOPF.LAEUFT') : ($pw_felder['laeuft'] === 0 ? pw_t('KOPF.STEHT') : pw_t('KOPF.UNBEKANNT')) ?></b></div>
-  <div class="sm-kachel"><?= pw_t('KOPF.BEFUND') ?><b><?= pw_e(pw_t($pw_befunde[$pw_felder['befund']])) ?><?php
-      if ($pw_felder['befund'] !== 0 && $pw_felder['befund'] !== 5 && $pw_felder['beiwert'] >= 0) {
-          echo ' <span style="font-size:0.62em;color:#777;">(' . pw_e($pw_felder['beiwert']) . ')</span>';
-      } ?></b></div>
-  <div class="sm-kachel"><?= pw_t('KOPF.SPERRE') ?><b class="<?= $pw_felder['sperre'] ? 'sm-aus' : 'sm-an' ?>"><?= $pw_felder['sperre'] ? pw_t('ALLG.EIN') : pw_t('ALLG.AUS') ?><?php
-      if ($pw_felder['sperre'] && $pw_felder['sperrgrund'] > 0) {
-          echo ' <span style="font-size:0.62em;color:#777;">' . pw_e(pw_t($pw_befunde[$pw_felder['sperrgrund']])) . '</span>';
-      } ?></b></div>
-  <div class="sm-kachel"><?= pw_t('KOPF.LEISTUNG') ?><b><?= $pw_felder['watt'] >= 0 ? pw_e($pw_felder['watt']) . ' W' : '&mdash;' ?></b></div>
-  <div class="sm-kachel"><?= pw_t('KOPF.STARTS_HEUTE') ?><b><?= (int) $pw_felder['starts_tag'] ?></b></div>
-  <div class="sm-kachel"><?= pw_t('KOPF.BETRIEB') ?><b><?= pw_e($pw_wart['gesamt_h']) ?> h</b></div>
-</div>
-
-<?php
-/* Die Kachel sagt "unbekannt" - hier steht, WORAN es liegt.
- *
- * Am 29.08.2026 hat jemand aus "unbekannt" auf einen Fehler in der
- * Modellauswahl geschlossen. Die Seite sagte, WAS ist, aber nicht, warum;
- * und die naechstliegende Erklaerung war die falsche.
- *
- * Kein Warnkasten, sondern ein Hinweis: bei frischer Einrichtung ist
- * "es ist noch kein Messwert da" der RICHTIGE Zustand, kein Fehler.
- *
- * pw_unbekannt_grund() wird nur in dieser Lage gerufen - das command -v
- * fuer mosquitto_sub kostet dann einmal je Seitenaufbau, und nur dort,
- * wo die Antwort zaehlt. */
-if ($pw_felder['laeuft'] === -1) {
-    /* KEIN pw_e() um pw_t(): die Texte tragen Auszeichnung und typografische
-     * Anfuehrungszeichen als Entitaeten. Maskiert man sie noch einmal, steht
-     * woertlich '&bdquo;unbekannt&ldquo;' auf dem Schirm. Gefunden von
-     * Werkzeuge/hausstandard_pruefen.py, Spalte msk. */
-    list($pw_gk, $pw_gt) = pw_unbekannt_grund($pw_cfg, $pw_stand);
-    if ($pw_gk !== '') {
-        echo '<div class="sm-hinweis"><b>' . pw_t('GRUND.WARUM') . '</b> '
-           . $pw_gt . '</div>';
-    }
-}
-?>
-
-<?php /* DIE PUMPENWAHL steht UEBER den Reitern: sie gilt fuer alle sechs.
-   Ein Umschalten ist ein VERWEIS, kein Formular - es aendert nichts, es
-   sieht nur woanders hin; deshalb braucht es kein Merkmal und darf im
-   Verlauf des Browsers stehen. */ ?>
-<div class="sm-pumpen">
-  <span class="sm-pumpen-titel"><?= pw_e(pw_t('PUMPE.WAHL')) ?></span>
-<?php foreach ($pw_alle_ids as $pw_i): $pw_pp = pw_pumpe($pw_voll, $pw_i);
-      /* Eine namenlose Pumpe zeigt ihre Kennung. Ein leerer Knopf waere
-         nicht anklickbar und die Pumpe damit unerreichbar. */
-      $pw_nm = trim((string) $pw_pp['name']) !== '' ? $pw_pp['name'] : $pw_i; ?>
-  <a data-role="none" class="sm-pumpe<?= $pw_i === $pw_pid ? ' sm-active' : '' ?>" href="index.php?form=<?= pw_e(substr($pw_tab, 4)) ?>&amp;pumpe=<?= rawurlencode($pw_i) ?>"><?= pw_e($pw_nm) ?></a>
-<?php endforeach; ?>
-  <form action="index.php" method="post" class="sm-pumpen-form">
-    <input data-role="none" type="hidden" name="fmt" value="<?= pw_e($pw_fmt) ?>"><?= $pw_qf ?>
-    <input data-role="none" type="hidden" name="activetab" value="tab-settings">
-    <button data-role="none" class="sm-btn sm-b-aktion sm-pumpe-knopf" type="submit" name="pumpe_neu" value="1"><?= pw_e(pw_t('PUMPE.K_NEU')) ?></button>
-  </form>
-<?php if (count($pw_alle_ids) > 1): ?>
-  <form action="index.php" method="post" class="sm-pumpen-form">
-    <input data-role="none" type="hidden" name="fmt" value="<?= pw_e($pw_fmt) ?>"><?= $pw_qf ?>
-    <input data-role="none" type="hidden" name="activetab" value="tab-settings">
-    <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.85em;"><input data-role="none" type="checkbox" name="bestaetigt" value="1"> <?= pw_e(sprintf(pw_t('PUMPE.WEG_BESTAETIGEN'), pw_pumpe_name($pw_cfg))) ?></label>
-    <button data-role="none" class="sm-btn sm-b-aktion sm-pumpe-knopf" type="submit" name="pumpe_weg" value="1"><?= pw_e(pw_t('PUMPE.K_WEG')) ?></button>
-  </form>
-<?php endif; ?>
-</div>
-
 <div class="sm-tabs">
+	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-uebersicht' ? ' sm-active' : '' ?>" data-ziel="tab-uebersicht" href="index.php?form=uebersicht<?= $pw_q ?>"><?= pw_e(pw_t('REITER.UEBERSICHT')) ?></a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings<?= $pw_q ?>"><?= pw_e(pw_t('REITER.EINSTELLUNGEN')) ?></a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt" href="index.php?form=mqtt<?= $pw_q ?>">MQTT</a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone" href="index.php?form=loxone<?= $pw_q ?>"><?= pw_e(pw_t('REITER.LOXONE')) ?></a>
@@ -1157,21 +973,53 @@ if ($pw_felder['laeuft'] === -1) {
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-log' ? ' sm-active' : '' ?>" data-ziel="tab-log" href="index.php?form=log<?= $pw_q ?>"><?= pw_e(pw_t('REITER.LOG')) ?></a>
 </div>
 
+<?php /* DIE PUMPENWAHL gilt fuer alle Reiter ausser der Uebersicht, die zeigt
+   alle Pumpen. Ein Umschalten ist ein VERWEIS, kein Formular - es aendert
+   nichts, es sieht nur woanders hin; deshalb braucht es kein Merkmal und darf
+   im Verlauf des Browsers stehen. */ ?>
+<div class="sm-pumpen">
+<?php if (count($pw_alle_ids) > 1) { ?>
+  <span class="sm-pumpen-titel"><?= pw_e(pw_t('PUMPE.WAHL')) ?></span>
+<?php foreach ($pw_alle_ids as $pw_i) { ?>
+  <a data-role="none" class="sm-pumpe<?= $pw_i === $pw_pid ? ' sm-active' : '' ?>" href="index.php?form=<?= pw_e(substr($pw_tab, 4)) ?>&amp;pumpe=<?= rawurlencode($pw_i) ?>"><?= pw_e(pw_pumpe_name(pw_pumpe($pw_voll, $pw_i))) ?></a>
+<?php } } ?>
+  <span class="pw-kurz"><?= pw_e(pw_u_satz($pw_felder, $pw_stand) . ($pw_felder['watt'] >= 0 ? ', ' . pw_u_zahl($pw_felder['watt']) . ' W' : '')) ?><?=
+      $pw_felder['befund'] !== 0 && $pw_felder['befund'] !== 5 ? ', <b>' . pw_e(pw_t($pw_befunde[$pw_felder['befund']])) . '</b>' : '' ?><?=
+      $pw_felder['sperre'] ? ', <b>' . pw_e(pw_t('UEBERSICHT.GESPERRT')) . '</b>' : '' ?></span>
+</div>
+
+<!-- ================= Reiter: Uebersicht ================= -->
+<div class="sm-seite<?= $pw_tab === 'tab-uebersicht' ? ' sm-active' : '' ?>" id="tab-uebersicht">
+<div class="sm-warnung" id="pw-alt" hidden><?= pw_e(pw_t('UEBERSICHT.NACHLADEN_FEHLT')) ?></div>
+<div id="pw-karten">
+<?= pw_u_karten($pw_voll, $pw_fmt) ?>
+</div>
+<form action="index.php" method="post" class="pw-neue">
+  <input data-role="none" type="hidden" name="fmt" value="<?= pw_e($pw_fmt) ?>"><?= $pw_qf ?>
+  <input data-role="none" type="hidden" name="activetab" value="tab-settings">
+  <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="pumpe_neu" value="1"><?= pw_e(pw_t('PUMPE.K_NEU')) ?></button>
+</form>
+</div>
+
 <!-- ================= Reiter: Einstellungen ================= -->
 <div class="sm-seite<?= $pw_tab === 'tab-settings' ? ' sm-active' : '' ?>" id="tab-settings">
-<div class="sm-hinweis"><?= pw_t('EINST.WAS_IST_DAS') ?></div>
+<details><summary><?= pw_e(pw_t('UEBERSICHT.WAS')) ?></summary><p class="sm-hilfe"><?= pw_t('EINST.WAS_IST_DAS') ?></p></details>
 
 <div class="sm-legende">
 <span><i class="sm-punkt sm-b-lesen"></i> <?= pw_t('LEGENDE.LESEN') ?></span>
 <span><i class="sm-punkt sm-b-aktion"></i> <?= pw_t('LEGENDE.AKTION') ?></span>
 </div>
 
+<?php /* Die Gruppen sind nur Anzeige: auch zugeklappte Felder werden mitgeschickt.
+   Nach einer Beanstandung stehen alle offen, damit das Feld zu sehen ist. */
+$pw_auf = pw_eingabe('settings') !== null ? ' open' : '';
+$pw_ea = function ($k) use ($pw_cfg) { return pw_e(pw_t(!empty($pw_cfg[$k]) ? 'ALLG.EIN' : 'ALLG.AUS')); }; ?>
 <form action="index.php" method="post">
 <input data-role="none" type="hidden" name="fmt" value="<?= pw_e($pw_fmt) ?>"><?= $pw_qf ?>
 <input data-role="none" type="hidden" name="speichern" value="1">
 <input data-role="none" type="hidden" name="activetab" value="tab-settings">
 
-<h2><?= pw_e(pw_t('PUMPE.H_PUMPE')) ?></h2>
+<details class="pw-gruppe"<?= $pw_auf . ($pw_auf === '' ? ' open' : '') ?>><summary><h2><?= pw_e(pw_t('PUMPE.H_PUMPE')) ?></h2> <span><?= pw_e(pw_pumpe_name($pw_cfg)) ?></span></summary><div class="pw-inhalt">
 <div class="sm-feld">
   <label><?= pw_e(pw_t('PUMPE.L_NAME')) ?></label>
   <input data-role="none" type="text" name="name" value="<?= pw_e(pw_fw('settings', 'name', $pw_cfg['name'])) ?>"<?= pw_fk('settings', 'name') ?> placeholder="<?= pw_e($pw_cfg['id']) ?>">
@@ -1193,7 +1041,6 @@ if ($pw_felder['laeuft'] === -1) {
 </div>
 <div class="sm-feld sm-mono sm-kennung"><?= pw_e(pw_t('PUMPE.L_ID')) ?>: <?= pw_e($pw_cfg['id']) ?></div>
 
-<h2><?= pw_e(pw_t('EINST.H_MODELL')) ?></h2>
 <div class="sm-feld">
   <label><?= pw_e(pw_t('EINST.L_MODELL')) ?></label>
   <select data-role="none" class="sm-auswahl<?= pw_fk('settings', 'modell', true) ?>" name="modell"<?= pw_fa('settings', 'modell') ?> id="pw_modell" onchange="pwModell()">
@@ -1204,7 +1051,9 @@ if ($pw_felder['laeuft'] === -1) {
   <div class="sm-hilfe"><?= pw_t('EINST.H_MODELL_TEXT') ?></div>
 </div>
 
-<h2><?= pw_e(pw_t('EINST.H_QUELLE')) ?></h2>
+</div></details>
+
+<details class="pw-gruppe"<?= $pw_auf . ($pw_auf === '' && pw_zahl(isset($pw_stand['quelle_ts']) ? $pw_stand['quelle_ts'] : 0, 0.0) <= 0 ? ' open' : '') ?>><summary><h2><?= pw_e(pw_t('EINST.H_QUELLE')) ?></h2> <span><?= pw_e(pw_t($pw_cfg['quelle'] === 'mqtt' ? 'EINST.Q_MQTT' : 'EINST.Q_LOXONE')) ?></span></summary><div class="pw-inhalt">
 <div class="sm-hinweis"><?= pw_t('EINST.H_QUELLE_TEXT') ?></div>
 <div class="sm-feld">
   <label><?= pw_e(pw_t('EINST.L_QUELLE')) ?></label>
@@ -1223,7 +1072,10 @@ if ($pw_felder['laeuft'] === -1) {
 <div class="sm-warnung"><?= pw_t('EINST.W_KEIN_MOSQUITTO') ?></div>
 <?php } ?>
 
-<h2><?= pw_e(pw_t('EINST.H_SCHWELLEN')) ?></h2>
+</div></details>
+
+<details class="pw-gruppe"<?= $pw_auf . ($pw_auf === '' ? ' open' : '') ?>><summary><h2><?= pw_e(pw_t('EINST.H_SCHWELLEN')) ?></h2></summary><div class="pw-inhalt">
+<div class="pw-felder">
 <?php
 /* Die Beschriftungen sind AUSGESCHRIEBEN, nicht aus dem Feldnamen gerechnet.
  * pw_t('EINST.L_' . strtoupper($f)) findet der Sprachpruefer nicht - er
@@ -1248,7 +1100,10 @@ foreach ($pw_zahlfelder as $pw_zf): ?>
 </div>
 <?php endforeach; ?>
 
-<h2><?= pw_e(pw_t('EINST.H_SPERREN')) ?></h2>
+</div>
+</div></details>
+
+<details class="pw-gruppe"<?= $pw_auf ?>><summary><h2><?= pw_e(pw_t('EINST.H_SPERREN')) ?></h2> <span><?= $pw_ea('sperren_ein') ?></span></summary><div class="pw-inhalt">
 <div class="sm-warnung"><?= pw_t('EINST.SPERREN_ERKLAERUNG') ?></div>
 <div class="sm-feld">
   <label style="display:inline-flex;align-items:center;gap:8px;">
@@ -1285,11 +1140,13 @@ foreach ($pw_sperrfelder as $pw_sf): ?>
   <div class="sm-hilfe"><?= pw_t('EINST.H_QUITTUNG') ?></div>
 </div>
 
+</div></details>
+
 <?php /* c1 (Verbesserungsbau 30.09.2026): Alarm zusaetzlich ueber SignalBot,
    ab Werk aus. Die Felder gelten fuer das ganze Plugin, nicht fuer die
    gewaehlte Pumpe; die Nachricht nennt die Pumpe. Das Token steht nie im
    HTML - ein leeres Feld heisst "unveraendert". */ ?>
-<h2><?= pw_e(pw_t('EINST.H_SIGNAL')) ?></h2>
+<details class="pw-gruppe"<?= $pw_auf ?>><summary><h2><?= pw_e(pw_t('EINST.H_SIGNAL')) ?></h2> <span><?= $pw_ea('signal_ein') ?></span></summary><div class="pw-inhalt">
 <div class="sm-hinweis"><?= pw_t('EINST.SIGNAL_TEXT') ?></div>
 <div class="sm-feld">
   <label style="display:inline-flex;align-items:center;gap:8px;">
@@ -1320,9 +1177,11 @@ foreach ($pw_sperrfelder as $pw_sf): ?>
   <div class="sm-hilfe"><?= pw_t('EINST.H_SIGNAL_DRINGEND') ?></div>
 </div>
 
+</div></details>
+
 <?php /* Nr. 36 b (Stufe 2): Ansage bei Alarm ueber die gemeinsame Sprachausgabe, ab Werk aus. Die
    Felder gelten fuer das ganze Plugin; der Satz nennt die Pumpe. */ ?>
-<h2><?= pw_e(pw_t('DURCHSAGE.H')) ?></h2>
+<details class="pw-gruppe"<?= $pw_auf ?>><summary><h2><?= pw_e(pw_t('DURCHSAGE.H')) ?></h2></summary><div class="pw-inhalt">
 <div class="sm-hinweis"><?= pw_e(pw_t('DURCHSAGE.TEXT_HILFE')) ?></div>
 <div class="sm-feld">
   <label><?= pw_e(pw_t('DURCHSAGE.L_ANLAESSE')) ?></label>
@@ -1348,13 +1207,15 @@ foreach ($pw_sperrfelder as $pw_sf): ?>
     'c' => function ($n, $g) { return pw_fh('settings', $n, $g); },
     'token_vor_ort' => true), pw_ansage_k()) ?>
 <?= pw_meld_form_html(pw_config()) ?>
+</div></details>
 
-<div class="sm-knopfreihe">
+<div class="sm-knopfreihe pw-speichern">
   <button data-role="none" class="sm-btn sm-b-aktion" type="submit"><?= pw_e(pw_t('ALLG.SPEICHERN')) ?></button>
 </div>
 </form>
 
-<h2><?= pw_t('EINST.H_SICHERUNG') ?></h2>
+<?php $pw_sich_auf = pw_sicherung_selbstpruefung() ? ' open' : ''; ?>
+<details class="pw-gruppe"<?= $pw_sich_auf ?>><summary><h2><?= pw_t('EINST.H_SICHERUNG') ?></h2></summary><div class="pw-inhalt">
 <div class="sm-hinweis"><?= pw_t('EINST.SICH_ERKLAERUNG') ?></div>
 <div class="sm-warnung"><?= pw_t('EINST.SICH_WARNUNG') ?></div>
 <?php
@@ -1387,7 +1248,9 @@ if ($pw_sich_mangel) { ?>
   </form>
 </div>
 
-<h2><?= pw_t('EINST.H_TOKEN') ?></h2>
+</div></details>
+
+<details class="pw-gruppe"><summary><h2><?= pw_t('EINST.H_TOKEN') ?></h2></summary><div class="pw-inhalt">
 <div class="sm-hinweis"><?= pw_t('EINST.TOKEN_TEXT') ?></div>
 <div class="sm-feld"><span class="sm-mono"><?= pw_e($pw_cfg['aktionstoken']) ?></span></div>
 <div class="sm-warnung"><?= pw_t('EINST.TOKEN_WARNUNG') ?></div>
@@ -1398,6 +1261,18 @@ if ($pw_sich_mangel) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="pw_token_neu" value="1"><?= pw_t('EINST.K_TOKEN_NEU') ?></button>
   </form>
 </div>
+</div></details>
+
+<?php if (count($pw_alle_ids) > 1): ?>
+<details class="pw-gruppe"><summary><h2><?= pw_e(pw_t('PUMPE.K_WEG')) ?></h2></summary><div class="pw-inhalt">
+  <form action="index.php" method="post" class="pw-weg">
+    <input data-role="none" type="hidden" name="fmt" value="<?= pw_e($pw_fmt) ?>"><?= $pw_qf ?>
+    <input data-role="none" type="hidden" name="activetab" value="tab-settings">
+    <label><input data-role="none" type="checkbox" name="bestaetigt" value="1"> <?= pw_e(sprintf(pw_t('PUMPE.WEG_BESTAETIGEN'), pw_pumpe_name($pw_cfg))) ?></label>
+    <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="pumpe_weg" value="1"><?= pw_e(pw_t('PUMPE.K_WEG')) ?></button>
+  </form>
+</div></details>
+<?php endif; ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -1967,7 +1842,9 @@ if (!$pw_lz_zeilen) { ?>
 	function zeige(id) {
 		reiter.forEach(function (r) { r.classList.toggle('sm-active', r.dataset.ziel === id); });
 		document.querySelectorAll('.sm-seite').forEach(function (s) { s.classList.toggle('sm-active', s.id === id); });
-		document.querySelectorAll('input[name="activetab"]').forEach(function (f) { f.value = id; });
+		document.querySelectorAll('.sm-seite:not(#tab-uebersicht) input[name="activetab"]').forEach(function (f) { f.value = id; });
+		/* Die Pumpenwahl soll im offenen Reiter bleiben. */
+		document.querySelectorAll('.sm-pumpe').forEach(function (v) { v.search = v.search.replace(/form=[a-z]+/, 'form=' + id.slice(4)); });
 		if (history.replaceState) { history.replaceState(null, '', 'index.php?form=' + id.replace('tab-', '') + pwQ); }
 	}
 	reiter.forEach(function (r) {
@@ -1987,4 +1864,5 @@ function pwModell() {
 	document.getElementsByName('starts_h')[0].value = o.getAttribute('data-starts');
 }
 </script>
+<script src="pw.js?v=<?= (int) @filemtime(__DIR__ . '/pw.js') ?>"></script>
 <?php if ($pw_frame) { LBWeb::lbfooter(); } ?>

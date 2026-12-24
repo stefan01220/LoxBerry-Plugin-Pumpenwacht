@@ -10,6 +10,15 @@ Version 1.0.31 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 ---
 
+## Reiter Übersicht
+
+Der erste Reiter zeigt je Pumpe eine Karte und aktualisiert sie alle 10 Sekunden:
+
+- **Leistungsskala:** die Schwellen der Pumpe als Bereiche (steht, trocken, Betrieb, Überlast), das Laufrad steht beim aktuellen Messwert. Die Bereiche sind nicht maßstäblich; Schwellen auf 0 haben keinen Bereich.
+- **Läufe der letzten 48 Stunden:** die letzten 20 Läufe mit ihrer Dauer. Ältere Starts erscheinen als kurzer Strich, weil ihre Dauer nicht gespeichert ist.
+- **Laufzeit der letzten 14 Tage** mit Starts und längstem Lauf je Tag.
+- Ein Befund steht mit Messwert und Schwelle auf der Karte. Eine gesperrte Pumpe lässt sich dort quittieren.
+
 ## Neu in 1.0.31
 
 - Gemeinsames Sprachmodul 1.5.1 (Beitrag von Liver64, AWM-Abfuhr PR #4): Ist das Plugin Sonos4Lox auf demselben LoxBerry installiert und sind dort Zonen eingerichtet, wird die Sonos-Zone (Sprachausgabe und weitere Ausgabeziele) aus einer Liste gewählt statt von Hand eingetippt. Ohne Sonos4Lox bleibt das Eingabefeld. Ein gespeicherter Zonenname, den Sonos4Lox nicht mehr kennt, bleibt erhalten und wählbar.
