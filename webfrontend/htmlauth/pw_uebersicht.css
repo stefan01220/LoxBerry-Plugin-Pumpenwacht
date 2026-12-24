@@ -1,0 +1,92 @@
+/* Reiter "Uebersicht". Alles gilt nur in #tab-uebersicht; die uebrigen Reiter gehoeren dem Hausstandard in index.php. */
+#tab-uebersicht {
+	--ink: var(--lb-text, #333); --karte: var(--lb-card-bg, #fff);
+	--leise: color-mix(in srgb, var(--ink) 80%, transparent);
+	--linie: color-mix(in srgb, var(--ink) 16%, transparent);
+	--hauch: color-mix(in srgb, var(--ink) 6%, transparent);
+	--wasser: #0f6a9e; --sand: #8a5a00; --rot: #b3261e; --grund: #fff;
+	line-height: 1.5;
+}
+:is(.theme-glass, .theme-dark) #tab-uebersicht { --wasser: #6fc6f5; --sand: #f0c46a; --rot: #ffb3aa; --grund: #1b2a33; }
+:where(#tab-uebersicht) *, :where(#tab-uebersicht) *::before, :where(#tab-uebersicht) *::after { box-sizing: border-box; }
+#tab-uebersicht [hidden] { display: none !important; }
+:where(#tab-uebersicht) :focus-visible { outline: 3px solid var(--wasser); outline-offset: 2px; }
+#pw-karten { color: var(--ink); margin-top: 14px; }
+
+/* ---- Karte einer Pumpe ---- */
+#pw-karten { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: 22px; }
+.pw-karte { min-width: 0; padding: 24px 28px 20px; border: 1px solid var(--linie); border-radius: 20px; background: var(--karte); }
+.pw-karte:only-child { max-width: 820px; }
+.pw-karte header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.sm-wrap .pw-karte h2 { margin: 0; padding: 0; border: 0; color: inherit; font-size: 1.35rem; overflow-wrap: break-word; hyphens: auto; }
+.pw-karte header > div { min-width: 0; }
+.sm-wrap .pw-karte header p { margin: 2px 0 0; color: var(--leise); }
+.pw-watt { flex: none; font-size: 1.9rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.pw-lage { margin: 16px 0 0; padding: 12px 16px; border-radius: 12px; background: color-mix(in srgb, var(--rot) 11%, transparent); }
+.pw-neu .pw-lage { background: var(--hauch); }
+.sm-wrap .pw-lage p { margin: 0; }
+.pw-lage p > b { display: block; color: var(--rot); font-size: 1.05rem; }
+.pw-neu .pw-lage p > b { color: inherit; }
+.pw-lage form { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin: 0; }
+.pw-lage p + form { margin-top: 12px; }
+
+/* ---- Leistungsskala. Das Laufrad ist die Marke und dreht sich, solange die Pumpe laeuft ---- */
+.pw-skala { position: relative; height: 98px; margin: 18px 0 4px; }
+.pw-zone { position: absolute; top: 0; height: 62px; padding: 0 2px; border-bottom: 16px solid; color: var(--leise); font-size: .85rem; text-align: center; white-space: nowrap; }
+.pw-zone:first-child { border-bottom-left-radius: 8px; }
+.pw-zone::after { position: absolute; right: -1px; bottom: -16px; width: 2px; height: 16px; background: var(--grund); content: ""; }
+.pw-z-steht { border-color: color-mix(in srgb, var(--ink) 20%, var(--grund)); }
+.pw-z-trocken { border-color: color-mix(in srgb, var(--sand) 38%, var(--grund)); }
+.pw-z-betrieb { border-color: color-mix(in srgb, var(--wasser) 32%, var(--grund)); }
+.pw-z-ueber { border-color: color-mix(in srgb, var(--rot) 32%, var(--grund)); }
+.pw-zone.pw-da { color: var(--ink); font-weight: 700; }
+.pw-z-steht.pw-da { border-color: color-mix(in srgb, var(--ink) 48%, var(--grund)); }
+.pw-z-trocken.pw-da { border-color: var(--sand); }
+.pw-z-betrieb.pw-da { border-color: var(--wasser); }
+.pw-z-ueber.pw-da { border-color: var(--rot); }
+.pw-skala small { position: absolute; top: 74px; color: var(--leise); font-size: .85rem; line-height: 1.3; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateX(-50%); }
+.pw-ohne .pw-zone { opacity: .8; }
+.pw-rad { position: absolute; top: 31px; left: clamp(23px, var(--x), 100% - 23px); width: 46px; height: 46px; margin-left: -23px; transition: left .9s cubic-bezier(.3, .7, .3, 1); }
+.pw-rad svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.pw-rad path { fill: none; stroke: var(--ink); stroke-width: 3.6; stroke-linecap: round; }
+.pw-rad-rand { fill: var(--grund); stroke: var(--ink); stroke-width: 3; }
+.pw-rad-nabe { fill: var(--ink); }
+.pw-alarm .pw-rad :is(path, .pw-rad-rand) { stroke: var(--rot); }
+.pw-alarm .pw-rad-nabe { fill: var(--rot); }
+@media (prefers-reduced-motion: no-preference) {
+	.pw-laeuft .pw-rad g { animation: pw-dreht 2.4s linear infinite; }
+	@keyframes pw-dreht { to { transform: rotate(360deg); } }
+}
+
+/* ---- 48 Stunden und 14 Tage ---- */
+.sm-wrap .pw-karte h3 { color: inherit; font-size: 1rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; margin: 22px 0 8px; }
+.pw-karte h3 span { color: var(--leise); font-weight: 400; }
+.pw-strecke { position: relative; height: 58px; }
+.pw-strecke::before { position: absolute; inset: 0 0 24px; border-radius: 6px; background: var(--hauch); content: ""; }
+.pw-strecke i { position: absolute; top: 0; min-width: 3px; height: 34px; border-radius: 2px; background: var(--wasser); }
+.pw-strecke .pw-l-start { top: 17px; height: 17px; opacity: .7; }
+.pw-strecke small { position: absolute; top: 34px; height: 24px; padding: 3px 0 0 6px; border-left: 1px solid var(--linie); color: var(--leise); font-size: .85rem; white-space: nowrap; }
+.pw-strecke small.pw-eng { padding: 3px 6px 0 0; border-right: 1px solid var(--linie); border-left: 0; transform: translateX(-100%); }
+.sm-wrap .pw-tage { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 5px; margin: 0; padding: 0; list-style: none; }
+.pw-tage li { position: relative; display: flex; flex-direction: column; justify-content: flex-end; height: 104px; margin: 0; border-radius: 4px; cursor: default; }
+.pw-tage i { display: block; flex: none; height: calc(var(--h) * .8px); min-height: 2px; border-radius: 4px 4px 0 0; background: var(--wasser); }
+.pw-tage small { flex: none; height: 24px; padding-top: 3px; border-top: 1px solid var(--linie); color: var(--leise); font-size: .85rem; text-align: center; font-variant-numeric: tabular-nums; }
+.pw-tage .pw-leer i { visibility: hidden; }
+.pw-tage .pw-heute i { background: repeating-linear-gradient(-45deg, var(--wasser) 0 4px, color-mix(in srgb, var(--wasser) 45%, var(--grund)) 4px 8px); }
+.pw-tage .pw-heute small { color: var(--ink); font-weight: 700; }
+.pw-tage li:is(:hover, :focus)::after { position: absolute; z-index: 3; bottom: calc(100% + 4px); left: 50%; width: max-content; max-width: 250px; padding: 7px 12px; border-radius: 9px; background: #14202a; color: #fff; font-size: .9rem; line-height: 1.35; content: attr(data-text); transform: translateX(-50%); }
+.pw-tage li.pw-links:is(:hover, :focus)::after { left: 0; transform: none; }
+.pw-tage li.pw-rechts:is(:hover, :focus)::after { right: 0; left: auto; transform: none; }
+.pw-karte dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(125px, 1fr)); gap: 10px 18px; margin: 20px 0 0; padding: 16px 0 0; border-top: 1px solid var(--linie); }
+.pw-karte dt { color: var(--leise); font-size: .9rem; font-weight: 400; }
+.pw-karte dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sm-wrap .pw-weiter { display: flex; flex-wrap: wrap; gap: 4px 24px; margin: 14px 0 0; }
+.sm-wrap .pw-weiter a { padding: 6px 0; color: inherit; font-weight: 600; text-underline-offset: 3px; }
+@media (max-width: 700px) {
+	.pw-karte { padding: 18px 16px 14px; border-radius: 16px; }
+	.sm-wrap .pw-karte h2 { font-size: 1.15rem; }
+	.pw-watt { font-size: 1.45rem; }
+	.pw-strecke .pw-mittag { display: none; }
+	.sm-wrap .pw-tage { gap: 3px; }
+	.pw-zone { font-size: .8rem; }
+}

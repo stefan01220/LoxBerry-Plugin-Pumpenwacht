@@ -1,7 +1,7 @@
 <?php
 /**
  * Pumpenwaechter - Admin-Oberflaeche
- * Reiter: Einstellungen | MQTT | Einbindung in Loxone | Bilanz | Test | Logdateien
+ * Reiter: Einstellungen | Uebersicht | MQTT | Einbindung in Loxone | Bilanz | Test | Logdateien
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  *
  * WICHTIG: LBWeb::lbheader() setzt SDK-Globale - deshalb ueberall pw_-Praefix.
@@ -80,6 +80,7 @@ if ($pw_lib === '') {
     exit;
 }
 require_once $pw_lib;
+require_once __DIR__ . '/pw_uebersicht.php';
 
 $pw_meldungen = array();
 $pw_fehler = array();
@@ -294,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$pw_fehler && $pw_pid_unbekannt &&
  * Pruefung war blind, und ein Strich sieht aus wie eine Kleinigkeit. Die
  * Uebereinstimmung von Liste, Leiste und Bereichen prueft der Reiter Test
  * nach - siehe PRUEF.REITER. */
-$pw_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-bilanz',
+$pw_reiter = array('tab-settings', 'tab-uebersicht', 'tab-mqtt', 'tab-loxone', 'tab-bilanz',
                    'tab-test', 'tab-log');
 $pw_tab = 'tab-settings';
 if (isset($_POST['activetab']) && in_array((string) $_POST['activetab'], $pw_reiter, true)) {
@@ -799,7 +800,7 @@ if ($pw_ist_post && isset($_POST['quittieren'])) {
     } else {
         $pw_fehler[] = pw_t($pw_grund === 'belegt' ? 'TEST.FEHLER_BELEGT' : 'TEST.FEHLER_SPEICHERN');
     }
-    $pw_tab = 'tab-test';
+    if ($pw_tab !== 'tab-uebersicht') { $pw_tab = 'tab-test'; }
 }
 if ($pw_ist_post && isset($_POST['wartung_reset'])) {
     if (pw_wartung_setzen($pw_cfg)) {
@@ -870,6 +871,14 @@ if ($pw_ist_post) {
     $pw_ziel = in_array($pw_pid, $pw_ziel_ids, true) ? $pw_pid : ($pw_ziel_ids ? $pw_ziel_ids[0] : '');
     header('Location: index.php?form=' . substr($pw_tab, 4)
            . ($pw_ziel !== '' ? '&pumpe=' . rawurlencode($pw_ziel) : ''), true, 303);
+    exit;
+}
+/* Vor pw_meldung_abholen(): das Nachladen darf keine Einmalmeldung verbrauchen. */
+if (isset($_GET['teil']) && $_GET['teil'] === 'uebersicht') {
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    header('X-Pumpenwacht: uebersicht');
+    echo pw_u_karten(pw_config(), $pw_fmt);
     exit;
 }
 $pw_einmal = pw_meldung_abholen();
@@ -1063,6 +1072,7 @@ if ($pw_frame) { LBWeb::lbheader(plugin_kopftitel(pw_t('ALLG.TITEL'), __DIR__), 
 button.sm-kopie { font-size: 0.8em; padding: 1px 6px; margin-left: 4px; border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5; color: #333; cursor: pointer; }
 details > summary { cursor: pointer; font-weight: 600; color: #4f7d17; margin: 8px 0 6px; }
 </style>
+<link rel="stylesheet" href="pw_uebersicht.css?v=<?= (int) @filemtime(__DIR__ . '/pw_uebersicht.css') ?>">
 <div class="sm-wrap">
 <h1 style="font-size:1.4em;margin:10px 0 0;"><?= pw_e(pw_t('ALLG.TITEL')) ?> <span style="font-size:0.62em;color:#777;font-weight:400;"><?= pw_e(pw_fassung()) ?></span></h1>
 
@@ -1150,6 +1160,7 @@ if ($pw_felder['laeuft'] === -1) {
 
 <div class="sm-tabs">
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings<?= $pw_q ?>"><?= pw_e(pw_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-uebersicht' ? ' sm-active' : '' ?>" data-ziel="tab-uebersicht" href="index.php?form=uebersicht<?= $pw_q ?>"><?= pw_e(pw_t('REITER.UEBERSICHT')) ?></a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt" href="index.php?form=mqtt<?= $pw_q ?>">MQTT</a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone" href="index.php?form=loxone<?= $pw_q ?>"><?= pw_e(pw_t('REITER.LOXONE')) ?></a>
 	<a data-role="none" class="sm-tab<?= $pw_tab === 'tab-bilanz' ? ' sm-active' : '' ?>" data-ziel="tab-bilanz" href="index.php?form=bilanz<?= $pw_q ?>"><?= pw_e(pw_t('REITER.BILANZ')) ?></a>
@@ -1397,6 +1408,17 @@ if ($pw_sich_mangel) { ?>
     <input data-role="none" type="hidden" name="activetab" value="tab-settings">
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="pw_token_neu" value="1"><?= pw_t('EINST.K_TOKEN_NEU') ?></button>
   </form>
+</div>
+</div>
+
+<!-- ================= Reiter: Uebersicht ================= -->
+<div class="sm-seite<?= $pw_tab === 'tab-uebersicht' ? ' sm-active' : '' ?>" id="tab-uebersicht">
+<div class="sm-legende">
+<span><i class="sm-punkt sm-b-aktion"></i> <?= pw_t('LEGENDE.AKTION') ?></span>
+</div>
+<div class="sm-warnung" id="pw-alt" hidden><?= pw_e(pw_t('UEBERSICHT.NACHLADEN_FEHLT')) ?></div>
+<div id="pw-karten">
+<?= pw_u_karten($pw_voll, $pw_fmt) ?>
 </div>
 </div>
 
@@ -1968,6 +1990,7 @@ if (!$pw_lz_zeilen) { ?>
 		reiter.forEach(function (r) { r.classList.toggle('sm-active', r.dataset.ziel === id); });
 		document.querySelectorAll('.sm-seite').forEach(function (s) { s.classList.toggle('sm-active', s.id === id); });
 		document.querySelectorAll('input[name="activetab"]').forEach(function (f) { f.value = id; });
+		document.querySelectorAll('.sm-pumpe').forEach(function (v) { v.search = v.search.replace(/form=[a-z]+/, 'form=' + id.slice(4)); });
 		if (history.replaceState) { history.replaceState(null, '', 'index.php?form=' + id.replace('tab-', '') + pwQ); }
 	}
 	reiter.forEach(function (r) {
@@ -1987,4 +2010,5 @@ function pwModell() {
 	document.getElementsByName('starts_h')[0].value = o.getAttribute('data-starts');
 }
 </script>
+<script src="pw_uebersicht.js?v=<?= (int) @filemtime(__DIR__ . '/pw_uebersicht.js') ?>"></script>
 <?php if ($pw_frame) { LBWeb::lbfooter(); } ?>

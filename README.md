@@ -6,9 +6,19 @@ stellt daraus einen Befund und meldet ihn nach Loxone. Seit 1.0.0 für
 **mehrere Pumpen nebeneinander**, jede mit eigenen Schwellen, eigenem
 MQTT-Thema und eigenem Zustand.
 
-Version 1.0.31 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.0.32 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 ---
+
+## Neu in 1.0.32
+
+- **Neuer Reiter „Übersicht“** (Beitrag von stefan01220, Pull Request #1): je Pumpe eine Karte, die sich alle zehn Sekunden erneuert, solange der Reiter zu sehen ist.
+  - Leistungsskala mit den eigenen Schwellen als Bereichen (steht, trocken, Betrieb, Überlast); das Laufrad steht beim aktuellen Messwert und dreht sich, solange die Pumpe läuft. Die Bereiche sind nicht maßstäblich, eine Schwelle auf 0 hat keinen Bereich.
+  - Läufe der letzten 48 Stunden (die letzten 20 mit ihrer Dauer, ältere Starts als kurzer Strich) und Laufzeit der letzten 14 Tage.
+  - Ein Befund steht mit Messwert und Schwelle auf der Karte; eine Sperre lässt sich dort quittieren.
+- **Pumpenwahl:** Wer nach einem Reiterwechsel eine andere Pumpe wählt, bleibt im offenen Reiter. Bisher sprang die Seite auf den Reiter zurück, mit dem sie geladen worden war.
+- Startseite, Statuskacheln und die übrigen Reiter sind sonst unverändert; Messung, Befunde, Sperre und Meldungen auch.
+- An einer echten Pumpe nicht gemessen.
 
 ## Neu in 1.0.31
 
