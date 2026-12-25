@@ -6,9 +6,17 @@ stellt daraus einen Befund und meldet ihn nach Loxone. Seit 1.0.0 für
 **mehrere Pumpen nebeneinander**, jede mit eigenen Schwellen, eigenem
 MQTT-Thema und eigenem Zustand.
 
-Version 1.0.32 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.0.33 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 ---
+
+## Neu in 1.0.33
+
+- **Schaubild im Reiter „Übersicht“:** Unter den Karten stehen je Pumpe die letzten 20 Läufe mit ihrer Leistung und die Leistung über der Laufzeit. Die Trockenlauf- und die Überlastgrenze liegen als Linie darin und lassen sich ziehen; dabei zählt das Bild, wie viele der Läufe über der Trockenlaufgrenze bleiben. Gespeichert wird erst mit „Übernehmen“. Eine Sperre lässt sich dort quittieren; Schalten ist ab Werk aus, der Probelauf zeigt Thema, Wert und Adresse für Loxone, und die letzten 20 Befehle stehen darunter.
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
 
 ## Neu in 1.0.32
 

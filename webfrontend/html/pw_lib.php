@@ -19,6 +19,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * 18.11.2026 "Ja, umbauen"): Einstellungen sichern und zurueckspielen nach pw_sicherung_beschreibung(). Liegt
  * neben dieser Datei und schuetzt sich gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.0.29, Regeln/07)
 
 /**
@@ -377,6 +378,7 @@ function pw_vorgaben()
         'ansage_regeln'   => ansage_regeln_vorgaben(),
         'ansage_token_herkunft' => array(),
         'meldung'         => meld_vorgaben(pw_meld_haken_vorgabe(), pw_meld_haken_vorgabe()),     // 1.0.29: Meldungen an SignalBot, ab Werk aus
+        'schaubild'       => schaubild_vorgaben(),
     );
 }
 
@@ -406,7 +408,7 @@ function pw_global_schluessel()
                  /* Nr. 36 b: die Ansage gilt fuer das Plugin; der Satz nennt die Pumpe. */
                  'tts', 'ansage_regeln', 'ansage_token_herkunft', 'ansage_trockenlauf', 'ansage_ueberlast', 'ansage_dauerlauf', 'ansage_schaltspiel', 'ansage_kein_anlauf', 'ansage_still', 'ansage_ruht',
                  /* 1.0.29: der Block 'meldung' des gemeinsamen Moduls gilt fuer das Plugin. */
-                 'meldung');
+                 'meldung', 'schaubild');
 }
 
 /** Die Werksvorgaben EINER Pumpe. */
@@ -941,6 +943,10 @@ function pw_config_speichern($cfg, $lade_behalten = true)
             if (meld_block_pruefen($v, pw_meld_anlaesse())) { return false; }
             continue;
         }
+        if ($k === 'schaubild') {
+            if (!schaubild_block_ok($v)) { return false; }
+            continue;
+        }
         if ($k === 'tts') {
             /* Nr. 36 b: ein Feld aus Einzelwerten (ansage_wert_pruefen() prueft die Werte). */
             if (!is_array($v)) { return false; }
@@ -1024,12 +1030,20 @@ function pw_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function pw_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = pw_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = pw_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst pw_config(false)). */
 function pw_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = pw_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(pw_lade_b($maskiert), $d, is_array($cfg) ? $cfg : pw_config(false));
+    return sicherung_lade_beanstandungen(pw_lade_b($maskiert), $d, pw_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -1037,7 +1051,7 @@ function pw_lade_behalten(array $cfg)
 {
     $d = pw_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = pw_config(false);
+    $v = pw_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(pw_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -2889,7 +2903,8 @@ function pw_sicherung_spaete_schluessel()
                  'tts', 'ansage_trockenlauf', 'ansage_ueberlast', 'ansage_dauerlauf', 'ansage_schaltspiel',
                  'ansage_kein_anlauf', 'ansage_still', 'ansage_ruht',
                  'befehle_mqtt_ein', 'befehle_mqtt_steuern', 'ansage_regeln',
-                 'meldung');     // 1.0.29: aeltere Sicherungen kennen den Block nicht - er behaelt den geltenden Wert
+                 'meldung',      // 1.0.29: aeltere Sicherungen kennen den Block nicht - er behaelt den geltenden Wert
+                 'schaubild');
 }
 
 /**
@@ -2996,6 +3011,7 @@ function pw_sicherung_beschreibung($roh = null)
                          return ansage_regeln_wert($w, $g);
                      }),
         'meldung' => meld_sicherung_knoten(pw_meld_anlaesse(), pw_meld_k()),     // 1.0.29
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'pw_t')),
     );
     /* Normalform wie im Formular: der Wert, den pw_wert_pruefen() zurueckgibt. */
     foreach (array_keys(pw_grenzen()) as $k) {
@@ -4510,13 +4526,6 @@ function pw_kennung_gueltig($id)
     return is_string($id) && preg_match('/^[a-z0-9_\-]{1,32}$/', $id) === 1;
 }
 
-/** Einen Text fuer eine Meldung kuerzen, ohne ein Zeichen zu zerschneiden. */
-function pw_kurztext($s, $n)
-{
-    $s = (string) $s;
-    return function_exists('mb_substr') ? mb_substr($s, 0, (int) $n, 'UTF-8') : substr($s, 0, (int) $n);
-}
-
 /**
  * Der Name des virtuellen Eingangs, den das MQTT-Gateway aus einem Thema
  * bildet (B5): '/', '%' und ' ' werden '_' - auch im Praefix. Gateway V2
@@ -5459,8 +5468,8 @@ function pw_ansage_senden($jetzt = null)
 function pw_tts($cfg = null)
 {
     $cfg = $cfg === null ? pw_config() : $cfg;
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(), 'aus');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t, pw_ansage_modi());
 }
 
 /** Ist eine Ausgabeart gewaehlt? */

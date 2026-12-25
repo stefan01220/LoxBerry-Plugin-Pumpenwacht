@@ -7,6 +7,9 @@
  * WICHTIG: LBWeb::lbheader() setzt SDK-Globale - deshalb ueberall pw_-Praefix.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
 
@@ -307,6 +310,16 @@ if (isset($_POST['activetab']) && in_array((string) $_POST['activetab'], $pw_rei
 
 $pw_ist_post = ($_SERVER['REQUEST_METHOD'] === 'POST');
 $pw_testausgabe = '';
+
+/* ---------- Schaubild im Reiter Uebersicht (schaubild.php, schaubild_linie.php) ---------- */
+$pw_sbl = require __DIR__ . '/schaubild_linie.php';
+$pw_sbl_felder = '<input data-role="none" type="hidden" name="fmt" value="' . pw_e($pw_fmt) . '"><input data-role="none" type="hidden" name="activetab" value="tab-uebersicht">';
+if (!$pw_ist_post) { schaubild_abruf($pw_sbl, $pw_sbl_felder); }
+if ($pw_ist_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($pw_sbl_ok, $pw_sbl_satz) = schaubild_absenden($pw_sbl, $_POST);
+    if ($pw_sbl_ok) { $pw_meldungen[] = $pw_sbl_satz; } else { $pw_fehler[] = $pw_sbl_satz; }
+    $pw_tab = 'tab-uebersicht';
+}
 
 /* ---------- Loxone-Vorlagen herunterladen (Hausstandard) ---------- */
 if ($pw_ist_post && isset($_POST['vorlage'])) {
@@ -845,7 +858,7 @@ if ($pw_ist_post && sicherung_lade_eingang($_POST) !== '') {
         $pw_fehler[] = sicherung_t('K_LADE_HAKEN_FEHLT', $pw_lb);
     } else {
         $pw_laded = pw_lade_roh();
-        $pw_lv = pw_config(false);
+        $pw_lv = pw_lade_verwendet();
         $pw_un = array();
         if ($pw_laded !== null) {
             list($pw_lneu, $pw_un) = sicherung_lade_uebernehmen_stand($pw_laded, $pw_lv, sicherung_lade_beanstandungen($pw_lb, $pw_laded, $pw_lv));
@@ -1009,6 +1022,14 @@ if ($pw_frame) { LBWeb::lbheader(plugin_kopftitel(pw_t('ALLG.TITEL'), __DIR__), 
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 /* LoxBerry bringt jQuery Mobile mit. Das formatiert JEDES <button> mit eigenem
    Hintergrund UND eigenen Hover-Regeln. Ohne !important steht weisse Schrift
    auf hellgrauem Grund - und beim Ueberfahren weiss auf weiss. Die
@@ -1420,6 +1441,8 @@ if ($pw_sich_mangel) { ?>
 <div id="pw-karten">
 <?= pw_u_karten($pw_voll, $pw_fmt) ?>
 </div>
+<h2><?= pw_e(pw_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($pw_sbl, $pw_sbl_felder) ?>
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
@@ -1866,6 +1889,8 @@ $pw_la = $pw_la['aktuell']; ?>
  * (Pruefbericht oberflaeche O10). */
 if ($pw_tab === 'tab-test') {
 $pw_zeilen = pw_selbstpruefung($pw_cfg);
+list($pw_sbl_ok, $pw_sbl_satz) = schaubild_pruefzeile($pw_sbl);
+$pw_zeilen[] = array('bez' => 'SCHAUBILD.PRUEFUNG', 'ok' => $pw_sbl_ok ? 1 : 0, 'text' => $pw_sbl_satz);
 $pw_haken = 0; $pw_kreuz = 0; $pw_striche = 0;
 foreach ($pw_zeilen as $pw_zz) {
     if ($pw_zz['ok'] === 1) { $pw_haken++; }
@@ -2011,4 +2036,5 @@ function pwModell() {
 }
 </script>
 <script src="pw_uebersicht.js?v=<?= (int) @filemtime(__DIR__ . '/pw_uebersicht.js') ?>"></script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php if ($pw_frame) { LBWeb::lbfooter(); } ?>

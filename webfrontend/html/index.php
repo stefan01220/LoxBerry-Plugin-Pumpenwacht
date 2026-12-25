@@ -34,8 +34,11 @@
  * Sperre ohne Quittungspflicht durch erfundene Normalwerte aufheben.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/pw_lib.php';
+schaubild_band_http('aktion', array('pumpe', 'an'), array('wert', 'stand', 'zeile', 'json', 'selftest'));
 
 header('Content-Type: text/plain; charset=utf-8');
 header('Cache-Control: no-store');
@@ -78,7 +81,7 @@ if ((string) $pw_cfg['aktionstoken'] === '') {
     echo "Die Plugin-Oberflaeche wurde noch nie geoeffnet - es gibt noch kein Wortzeichen.\n";
     exit;
 }
-if (!pw_token_ok($pw_cfg)) {
+if (!schaubild_band_frei(pw_token_ok($pw_cfg))) {
     http_response_code(403);
     echo $pw_selbst ? "SELFTEST;OK=0;ERR=TOKEN\n" : "FEHLER;OK=0;GRUND=TOKEN\n";
     exit;
