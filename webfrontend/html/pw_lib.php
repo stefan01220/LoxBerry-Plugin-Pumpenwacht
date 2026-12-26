@@ -1392,7 +1392,10 @@ function pw_verarbeiten($watt, $cfg, $jetzt = null, $quelle = 'endpunkt',
             pw_log('SPERRE gesetzt: ' . $neu['sperrgrund']);
         }
         if (empty($neu['sperre']) && !empty($alt['sperre'])) {
-            pw_log('Sperre aufgehoben (Befund unauffaellig, keine Quittungspflicht).');
+            $pw_arten = pw_arten();
+            pw_log(empty($pw_arten[pw_art($cfg)]['sperrt'])
+                   ? 'Sperre aufgehoben (diese Pumpenart wird nie gesperrt).'
+                   : 'Sperre aufgehoben (Befund unauffaellig, keine Quittungspflicht).');
         }
         if (!empty($neu['zeitsprung']) && empty($alt['zeitsprung'])) {
             pw_log('Zeitsprung erkannt: ' . (int) $neu['zeitsprung']

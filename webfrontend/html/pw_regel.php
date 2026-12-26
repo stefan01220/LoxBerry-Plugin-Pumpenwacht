@@ -925,7 +925,17 @@ function pw_schritt($mess, $cfg, $alt, $jetzt)
      * nachtraeglich entfernte, behielt das geerbte quittung=1 - und die
      * Selbstfreigabe war fuer immer blockiert, waehrend die Hilfe das
      * Gegenteil versprach. Seit 0.9.8 wird die Quittungspflicht in JEDEM
-     * Durchlauf aus der Konfiguration abgeleitet. Gemessen 28.08.2026. */
+     * Durchlauf aus der Konfiguration abgeleitet. Gemessen 28.08.2026.
+     *
+     * Eine Art, die nie sperrt, traegt auch keine GEERBTE Sperre. Ohne diese
+     * Zeile blieb die Sperre aus der Zeit als Hauswasserwerk stehen, wenn die
+     * Pumpe auf "Entwaesserungspumpe" umgestellt wurde - mit Quittungspflicht
+     * (Vorgabe) bis zum Eingriff von Hand. */
+    $pw_arten = pw_arten();
+    if ($neu['sperre'] && empty($pw_arten[pw_art($cfg)]['sperrt'])) {
+        $neu['sperre'] = 0;
+        $neu['sperrgrund'] = '';
+    }
     if (pw_sperrt($befund, $cfg)) {
         if (!$neu['sperre']) {
             $neu['sperre'] = 1;
@@ -1406,6 +1416,22 @@ function pw_selbsttest($ausgabe = true)
                      $cfgh, $sh, $td + 60 + 172800);
     $pruef('GEGENPROBE Hauswasserwerk: derselbe Befund', $sh['befund'], PW_RUHT);
     $pruef('GEGENPROBE Hauswasserwerk: und es sperrt', $sh['sperre'], 1);
+
+    /* Dieselbe, schon GESPERRTE Pumpe wird auf Entwaesserung umgestellt: die
+     * geerbte Sperre faellt sofort - auch mit Quittungspflicht, auch solange
+     * der Befund noch ansteht und auch ohne Messwert. */
+    $su = pw_schritt(array('watt' => 1.5, 'tag' => '2026-09-10'),
+                     $cfgd, $sh, $td + 60 + 172860);
+    $pruef('Umgestellt auf Entwaesserung: die geerbte Sperre faellt', $su['sperre'], 0);
+    $pruef('Umgestellt auf Entwaesserung: kein Sperrgrund mehr', $su['sperrgrund'], '');
+    $pruef('Umgestellt auf Entwaesserung: nichts zu quittieren', $su['quittung'], 0);
+    $pruef('Umgestellt auf Entwaesserung: der Befund bleibt', $su['befund'], PW_RUHT);
+    $su = pw_schritt(array('watt' => null, 'tag' => '2026-09-10'),
+                     $cfgd, $sh, $td + 60 + 172860);
+    $pruef('Umgestellt auf Entwaesserung: die Sperre faellt auch ohne Messwert', $su['sperre'], 0);
+    $su = pw_schritt(array('watt' => 1.5, 'tag' => '2026-09-10'),
+                     $cfgh, $sh, $td + 60 + 172860);
+    $pruef('GEGENPROBE nicht umgestellt: die Sperre bleibt', $su['sperre'], 1);
 
     /* ---- Luecken setzen Fristen nicht zurueck (C3, 1.0.4) ----
      *
