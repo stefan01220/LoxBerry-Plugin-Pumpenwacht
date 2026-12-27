@@ -6,9 +6,13 @@ stellt daraus einen Befund und meldet ihn nach Loxone. Seit 1.0.0 für
 **mehrere Pumpen nebeneinander**, jede mit eigenen Schwellen, eigenem
 MQTT-Thema und eigenem Zustand.
 
-Version 1.0.34 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.0.35 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 ---
+
+## Neu in 1.0.35
+
+- **Berichtigt – Entwässerungspumpe blieb gesperrt** (Beitrag von stefan01220, Pull Request #2): War eine Pumpe als „Hauswasserwerk“ gesperrt und wurde dann auf „Entwässerungspumpe“ umgestellt, blieb die Sperre bis zum Quittieren stehen, obwohl diese Art nie gesperrt wird. Jetzt fällt sie mit dem nächsten Durchlauf, spätestens nach einer Minute, auch ohne Messwert. Das Protokoll nennt den Grund.
 
 ## Neu in 1.0.34
 
