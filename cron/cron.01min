@@ -80,7 +80,7 @@ if [ "${PW_START_TROTZ_MARKE:-0}" != "1" ] && [ -f "$MARKE" ]; then
         exit 0
     fi
     ALTER=$(( JETZT - SEIT ))
-    if [ "$ALTER" -ge 0 ] && [ "$ALTER" -lt 3600 ]; then
+    if [ "$ALTER" -ge -300 ] && [ "$ALTER" -lt 3600 ]; then
         exit 0
     fi
 fi

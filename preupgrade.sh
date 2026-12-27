@@ -27,6 +27,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV3=$3
 ARGV5=$5
@@ -192,7 +194,7 @@ if [ -d "$PDATA" ]; then
     done
     if [ -n "$FEHL" ]; then
         rm -rf "${BESTAND:?}.neu" 2>/dev/null
-        echo "<FAIL> Zustand und Tagesbilanz liessen sich nicht beiseitelegen ($FEHL) - sie gehen mit dem Update verloren."
+        echo "<FAIL> Zustand und Tagesbilanz liessen sich nicht beiseitelegen ($FEHL)."
         ZS_FEHL="$ZS_FEHL $FEHL"
     elif [ "$N" = "0" ]; then
         rm -rf "${BESTAND:?}.neu" 2>/dev/null
@@ -202,7 +204,7 @@ if [ -d "$PDATA" ]; then
         echo "<OK> Zustand und Tagesbilanz beiseitegelegt ($N Dateien, $TAGE Tage): $BESTAND"
     else
         rm -rf "${BESTAND:?}.neu" 2>/dev/null
-        echo "<FAIL> Der Bestand liess sich nicht anlegen ($BESTAND) - Zustand und Tagesbilanz gehen verloren."
+        echo "<FAIL> Der Bestand liess sich nicht anlegen ($BESTAND) - Zustand und Tagesbilanz sind nicht beiseitegelegt."
         ZS_FEHL="$ZS_FEHL Bestand"
     fi
 fi

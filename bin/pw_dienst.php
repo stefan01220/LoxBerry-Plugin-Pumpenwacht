@@ -149,11 +149,11 @@ function pw_st_zeilen()
      * Nicht nachgebaut, nicht gekuerzt - abgeschrieben. */
     $r = array();
     $r['online'] = 'PLATZ/online true';
-    $r['counts'] = 'PLATZ/events/rpc {"src":"shelly1pmg4-7c2c67667790",'
+    $r['counts'] = 'PLATZ/events/rpc {"src":"shelly1pmg4-0123456789ab",'
         . '"dst":"PLATZ/events","method":"NotifyStatus",'
         . '"params":{"ts":1787950560.00,"switch:0":{"counts":'
         . '{"on_above_thr":510,"on_time":1912800,"switch_on":0}}}}';
-    $r['apower'] = 'PLATZ/events/rpc {"src":"shelly1pmg4-7c2c67667790",'
+    $r['apower'] = 'PLATZ/events/rpc {"src":"shelly1pmg4-0123456789ab",'
         . '"dst":"PLATZ/events","method":"NotifyStatus",'
         . '"params":{"ts":1787950560.02,"switch:0":{"aenergy":{"by_minute":'
         . '[0.000,0.000,0.000],"minute_ts":1787950560,"total":1885.832},'

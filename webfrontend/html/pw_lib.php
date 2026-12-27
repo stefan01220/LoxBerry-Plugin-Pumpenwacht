@@ -21,6 +21,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
 require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 1.0.29, Regeln/07)
+require_once __DIR__ . '/gesund.php';
 
 /**
  * Die laufende Fassung des Plugins - aus EINER Quelle.
@@ -1788,8 +1789,7 @@ function pw_mqtt_gateway_info()
     $m['gefunden'] = true;
     $m['udpport'] = isset($ab['Udpinport']) ? (int) $ab['Udpinport'] : 0;
     // NICHT 'Autostart' - den Schluessel gibt es nicht (Fehlerklasse ACTiKamera 1.9.2).
-    $m['autostart'] = in_array((string) (isset($ab['Gatewayautostart']) ? $ab['Gatewayautostart'] : ''),
-                               array('1', 'true'), true);
+    $m['autostart'] = gesund_autostart(isset($ab['Gatewayautostart']) ? $ab['Gatewayautostart'] : null);
     foreach (array('Gatewayversion', 'gatewayversion') as $sl) {
         if (isset($ab[$sl]) && (string) $ab[$sl] !== '') { $m['fassung'] = (int) $ab[$sl]; break; }
     }
@@ -2744,6 +2744,8 @@ function pw_sprache()
     $s = 'de';
     if (class_exists('LBSystem', false) && method_exists('LBSystem', 'lblanguage')) {
         $s = strtolower(substr((string) LBSystem::lblanguage(), 0, 2)) ?: 'de';
+    } elseif (getenv('LBLANG')) {
+        $s = strtolower(substr((string) getenv('LBLANG'), 0, 2));
     }
     return $s === 'en' ? 'en' : 'de';
 }
@@ -6030,74 +6032,16 @@ function pw_mqtt_hakenliste($cfg = null)
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N6, 1.0.15) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest pw_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function pw_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function pw_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -6157,6 +6101,67 @@ function pw_v2_haken_lage($cfg = null)
         $txt .= ' ' . sprintf(pw_t('PRUEF.V2_NC_ZUVIEL'), implode(', ', $nc_zuviel));
     }
     return array($ok, $txt);
+}
+
+/** Fakten fuer den Healthcheck (gesund.php). Liest nur; eine Pumpe ist stumm ab 3 x stale_s, mindestens 15 Minuten. */
+function pw_gesund_lage()
+{
+    $p = pw_paths();
+    if (!pw_config_hat_inhalt(pw_inhalt_oder_null($p['config']))) {
+        return array('bereit' => false, 'befunde' => array(gesund_b_einrichten()));
+    }
+    $cfg = pw_config(false);
+    $jetzt = time();
+    $lb = gesund_laufzeit();
+    $takt = 0;
+    $soll = false;
+    $juengster = -1;
+    $frist = PHP_INT_MAX;
+    $start = gesund_dateialter($p['datadir'] . '/dienst.pid');
+    $ids = pw_pumpe_ids($cfg);
+    $stumm = $noch = $fehlt = $gruende = $haken = array();
+    foreach ($ids as $id) {
+        $pumpe = pw_pumpe($cfg, $id);
+        $st = pw_stand($id);
+        $name = pw_pumpe_name($pumpe);
+        $haken = array_merge($haken, pw_v2_haken_soll($pumpe));
+        $takt = max($takt, (int) pw_zahl(isset($st['takt_ts']) ? $st['takt_ts'] : 0, 0.0));
+        $zaehler = (string) $pumpe['quelle'] === 'mqtt';
+        if ($zaehler && trim((string) $pumpe['quelle_topic']) === '') {
+            $fehlt[] = (count($ids) > 1 ? $name . ': ' : '') . pw_t('EINST.L_QUELLE_TOPIC');
+            continue;
+        }
+        $soll = $soll || $zaehler;
+        $grenze = max(900, 3 * (int) pw_zahl($pumpe['stale_s'], 180.0));
+        $ts = (int) pw_zahl(isset($st['quelle_ts']) ? $st['quelle_ts'] : 0, 0.0);
+        $alter = $ts > 0 ? max(0, $jetzt - $ts) : -1;
+        if ($alter >= 0 && ($juengster < 0 || $alter < $juengster)) { $juengster = $alter; }
+        if ($alter >= 0 && $alter <= $grenze) { continue; }
+        $frist = min($frist, $grenze);
+        if (($lb >= 0 && $lb <= $grenze) || ($zaehler && $start >= 0 && $start <= $grenze)) { $noch[] = $name; } else { $stumm[] = $name; }
+        if (!$zaehler) {
+            $gruende['LOXONE'] = pw_t('GESUND.LOXONE');
+        } elseif (isset($st['quelle_online']) && (int) $st['quelle_online'] === 0) {
+            $gruende['ABGEMELDET'] = pw_t('GESUND.ABGEMELDET');
+        }
+    }
+    $dienst = $soll ? gesund_b_dienst(true, pw_dienst_pid() > 0) : null;
+    $b = array(gesund_b_alter('LAUF', $takt > 0 ? max(0, $jetzt - $takt) : -1, 900, 300), $dienst);
+    if ($dienst !== null && is_dir('/proc') && !is_file('/usr/bin/mosquitto_sub')) { $b[] = array(3, pw_t('GESUND.MOSQUITTO')); }
+    if ($soll && $dienst === null) { $b[] = gesund_b_alter('LEBEN', pw_dienst_alter(), 600, null, $start); }
+    $b[] = gesund_b_fehlt($fehlt);
+    if (($stumm || $noch) && $dienst === null) {
+        $grund = $gruende ? ' ' . implode(' ', $gruende) : '';
+        if (count($stumm) + count($noch) + count($fehlt) === count($ids)) {
+            $s = gesund_b_alter('MESSUNG', $juengster, $frist, null, $soll ? $start : -1);
+            if ($s !== null) { $b[] = array($s[0], $s[1] . $grund); }
+        } else {
+            $b[] = array($stumm ? 4 : 6, gesund_t('STUMM', gesund_aufzaehlung($stumm ? $stumm : $noch)) . $grund);
+        }
+    }
+    $mqtt = !empty($cfg['mqtt_ein']);
+    return array('bereit' => true, 'befunde' => $b, 'gut' => gesund_gut('MESSUNG', $juengster), 'mqtt' => $mqtt ? 'udp' : '',
+        'haken' => $mqtt ? $haken : null);
 }
 
 /**
