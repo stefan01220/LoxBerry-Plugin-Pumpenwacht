@@ -6,9 +6,20 @@ stellt daraus einen Befund und meldet ihn nach Loxone. Seit 1.0.0 für
 **mehrere Pumpen nebeneinander**, jede mit eigenen Schwellen, eigenem
 MQTT-Thema und eigenem Zustand.
 
-Version 1.0.35 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
+Version 1.0.36 · LoxBerry ab 3.0 · PHP 7.4 und 8.x
 
 ---
+
+## Neu in 1.0.36
+
+- **Berichtigt – falscher Alarm nach Update oder Neustart:** Nach jedem Update und jedem Neustart, der länger als drei Minuten dauerte, kam über SignalBot und als Ansage der Alarm „keine Meldung“ und kurz darauf seine Entwarnung. Jetzt bekommt der Zwischenzähler nach dem Start erst seine Frist.
+- **Geändert – Alarm „keine Meldung“ erst nach 15 Minuten:** SignalBot, Ansage und „Letzter Alarm“ nennen ihn, wenn mindestens 15 Minuten kein Messwert kam (dreimal „Meldung veraltet nach“, wenn das länger ist). Der Healthcheck urteilt nach derselben Regel, bisher widersprachen sich beide. In Loxone ändert sich nichts: `befund=5` kommt weiter nach „Meldung veraltet nach“, ab Werk 180 Sekunden. Als Beginn steht jetzt der letzte Messwert.
+- **Berichtigt – eine Messlücke beendet keinen Alarm mehr:** Setzte der Zwischenzähler während eines gemeldeten Alarms kurz aus, etwa bei „seit langem kein Lauf“, kam „ist beendet“ und danach derselbe Alarm noch einmal. Jetzt läuft er weiter. Fällt der Zähler länger aus, wird das zusätzlich gemeldet; der erste Alarm endet erst, wenn ein Messwert einen anderen Befund ergibt. Beginn und Ende jedes Alarms gehen dabei genau einmal hinaus, auch wenn der Zähler mit laufender Pumpe zurückkommt.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Wer die Ansage ausschaltet, während eine Meldung noch auf das Ende der Sperre wartet, bekommt sie über SignalBot, sofern das eingeschaltet ist. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Berichtigt – Pumpe entfernt und neu angelegt:** Bekam eine neue Pumpe gleich wieder den Platz einer entfernten, konnte ihr erster Alarm über SignalBot und als Ansage ausbleiben oder erst nach der Sperre kommen. Jetzt beginnt sie ohne die Meldungen der früheren.
+- **Berichtigt – derselbe Alarm immer wieder:** Ließ sich der Datenordner nicht mehr beschreiben, nachdem ein Alarm erkannt war, etwa weil die Speicherkarte voll lief, meldete ihn das Plugin über SignalBot jede Minute neu. Jetzt kommt er einmal.
+- **Berichtigt – kein Alarm bei voller Speicherkarte:** Ließ sich der Datenordner nicht beschreiben (Karte voll, nur lesbar oder falsche Rechte), erkannte das Plugin keinen neuen Alarm mehr: Loxone bekam statt Trockenlauf oder Überlast „keine Meldung“, SignalBot und Ansage schwiegen, und der Zwischenzähler bekam für jeden Messwert eine Fehlermeldung. Jetzt führt es Zustand und Alarme so lange in einem Zwischenordner weiter und schreibt sie zurück, sobald es geht. Überwachung, Sperre und Werte für Loxone arbeiten wie sonst, der Alarm kommt einmal, und der Healthcheck warnt vor dem Datenordner. Startet der LoxBerry in dieser Zeit neu, fehlen Zähler und Alarme seit Beginn der Störung.
+- **Berichtigt – zurückgestellte Uhr:** Wurde die Uhr des LoxBerry zurückgestellt, während der Zwischenzähler schwieg, galt sein letzter Messwert so lange weiter, bis die alte Uhrzeit wieder erreicht war. Jetzt verfällt er auch dann nach „Meldung veraltet nach“, und der Alarm „keine Meldung“ kommt nach der üblichen Zeit.
 
 ## Neu in 1.0.35
 
@@ -867,7 +878,9 @@ Neben Loxone lässt sich ein zweiter Meldeweg einschalten (Reiter
 * **Was gemeldet wird:** Beginnt bei einer Pumpe ein Alarm – ein Befund
   ungleich „ok“ –, geht eine Signal-Nachricht hinaus, eine zweite, wenn er
   endet. „keine Meldung“ (die Quelle schweigt) zählt erst, wenn schon einmal
-  ein Messwert kam. Die Texte kommen aus der Sprachdatei.
+  ein Messwert kam und dann mindestens 15 Minuten keiner mehr. Eine kürzere
+  Messlücke ändert an einem laufenden Alarm nichts. Die Texte kommen aus der
+  Sprachdatei.
 * **Wie oft:** höchstens ein Alarm je Pumpe und Art in 30 Minuten. Steht ein
   zurückgehaltener Alarm danach noch an, wird er nachgemeldet; endet er
   vorher, entfällt er samt Ende.

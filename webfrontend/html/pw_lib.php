@@ -143,6 +143,40 @@ function pw_json_schreiben($pfad, $daten, $rechte = 0664)
     return pw_datei_schreiben($pfad, $json, $rechte);
 }
 
+/**
+ * Zustand, Tagesbilanz und Alarme: laesst sich der Datenordner nicht beschreiben, fuehrt der Ersatz von meld_merker_schreiben().
+ * Gelesen wird ohne meld_merker_lesen(): das schreibt zurueck, und Oberflaeche und Endpunkt lesen ohne die Sperre des Zustands.
+ */
+function pw_zustand_lesen($pfad)
+{
+    clearstatcache();
+    $ersatz = meld_merker_ersatz($pfad);
+    $d = json_decode(is_file($ersatz) ? (string) @file_get_contents($ersatz) : '', true);
+    return is_array($d) ? $d : pw_json_lesen($pfad);
+}
+
+function pw_zustand_schreiben($pfad, $daten)
+{
+    $json = json_encode($daten, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    if ($json === false) { return false; }
+    clearstatcache();
+    $vorher = is_file(meld_merker_ersatz($pfad));
+    $wo = meld_merker_schreiben($pfad, $json, 0664);
+    if ($wo === 'ersatz' && !$vorher) {
+        pw_log('WARNUNG: ' . $pfad . ' laesst sich nicht schreiben - gefuehrt wird so lange ' . meld_merker_ersatz($pfad)
+               . '; bei einem Neustart des LoxBerry geht das verloren.');
+    } elseif ($wo === 'daten' && $vorher) {
+        pw_log($pfad . ' laesst sich wieder schreiben.');
+    }
+    return $wo !== '';
+}
+
+/** Eine Sperrdatei oeffnen, bei nur lesbarem Datenordner im Zwischenordner. */
+function pw_sperrdatei($pfad)
+{
+    return @fopen($pfad, 'c') ?: @fopen(meld_merker_ersatz($pfad), 'c');
+}
+
 /* ==================================================================
  * Die EINE Positivliste zulaessiger Werte
  * ==================================================================
@@ -633,19 +667,36 @@ function pw_pumpe_entfernen($id, $cfg = null)
     $tv = pw_tage_voll();
     if (isset($tv['pumpen'][$id])) {
         unset($tv['pumpen'][$id]);
-        if (!pw_json_schreiben(pw_paths()['tage'], $tv)) {
+        if (!pw_zustand_schreiben(pw_paths()['tage'], $tv)) {
             pw_log('Pumpe ' . $id . ' entfernt, ihre Tagesbilanz blieb liegen.');
         }
     }
     /* b1: ihr letzter Alarm geht mit - eine spaeter mit derselben Kennung
      * angelegte Pumpe erbte ihn sonst. */
-    $ad = pw_json_lesen(pw_alarm_datei());
+    $ad = pw_zustand_lesen(pw_alarm_datei());
     if (isset($ad['pumpen'][$id])) {
         unset($ad['pumpen'][$id]);
-        if (!pw_json_schreiben(pw_alarm_datei(), $ad, 0664)) {
+        if (!pw_zustand_schreiben(pw_alarm_datei(), $ad)) {
             pw_log('Pumpe ' . $id . ' entfernt, ihr letzter Alarm blieb liegen.');
         }
     }
+    /* Was an ihr gemeldet war, gehoert nicht der naechsten Pumpe mit dieser Kennung. */
+    $ohne = function ($st) use ($id) {
+        $st = is_array($st) ? $st : array();
+        foreach (array('pumpen', 'aus', 'ab', 'bremse', 'z', 'g', 'o', 'w', 's') as $f) {
+            foreach (isset($st[$f]) && is_array($st[$f]) ? array_keys($st[$f]) : array() as $s) {
+                if (strpos('|' . $s . '|', '|' . $id . '|') !== false) { unset($st[$f][$s]); }
+            }
+            if (empty($st[$f])) { unset($st[$f]); }
+        }
+        return array($st, null);
+    };
+    foreach (array(pw_ansage_datei(), pw_signal_datei()) as $f) {
+        $m = meld_merker_lesen($f);
+        if ($m !== '') { meld_merker_schreiben($f, json_encode($ohne(json_decode($m, true))[0]), 0600); }
+    }
+    meld_stand_aendern($ohne, pw_ansage_k());
+    ansage_stand_aendern($ohne, pw_ansage_k());
     pw_log('Pumpe entfernt: ' . $id . '.');
     return true;
 }
@@ -1163,12 +1214,19 @@ function pw_zustand_wandern($d, $erste = null)
 /** Der ganze Zustandsbaum, alle Pumpen. */
 function pw_stand_voll()
 {
-    return pw_zustand_wandern(pw_json_lesen(pw_paths()['stand']));
+    return pw_zustand_wandern(pw_zustand_lesen(pw_paths()['stand']));
 }
 
 function pw_stand_voll_speichern($voll)
 {
-    return pw_json_schreiben(pw_paths()['stand'], $voll);
+    $p = pw_paths();
+    $ok = pw_zustand_schreiben($p['stand'], $voll);
+    if (!is_file(meld_merker_ersatz($p['stand']))) {
+        foreach (array($p['tage'], pw_alarm_datei()) as $f) {
+            if (is_file(meld_merker_ersatz($f))) { pw_zustand_schreiben($f, pw_zustand_lesen($f)); }
+        }
+    }
+    return $ok;
 }
 
 /**
@@ -1221,7 +1279,7 @@ function pw_sperre_holen()
 {
     $p = pw_paths();
     if (!is_dir($p['datadir'])) { @mkdir($p['datadir'], 0775, true); }
-    $fh = @fopen($p['sperre'], 'c');
+    $fh = pw_sperrdatei($p['sperre']);
     if (!$fh) {
         /* Bis 0.9.10 stand hier "return null" - und beide Aufrufer pruefen
          * nur auf === false. Bei null lief das ganze Lesen-Rechnen-Schreiben
@@ -1241,7 +1299,7 @@ function pw_sperre_holen()
         if (!$gemeldet) {
             $gemeldet = true;
             pw_log('SPERRE nicht zu oeffnen: ' . $p['sperre']
-                   . ' - der Datenordner ist vermutlich nicht beschreibbar.'
+                   . ' - weder im Datenordner noch im Zwischenordner.'
                    . ' Es wird NICHTS geschrieben, solange das so ist; nach Loxone geht status_ok=0.');
         }
         return null;
@@ -1293,8 +1351,8 @@ function pw_verarbeiten($watt, $cfg, $jetzt = null, $quelle = 'endpunkt',
     }
     $fh = pw_sperre_holen();
     if ($fh === null) {
-        /* C5 (1.0.4): Datenordner nicht beschreibbar - nichts schreiben,
-         * aber das Lebenszeichen mit status_ok=0 schicken. */
+        /* C5 (1.0.4): weder Datenordner noch Zwischenordner beschreibbar -
+         * nichts schreiben, aber das Lebenszeichen mit status_ok=0 schicken. */
         list($v, $f) = pw_lebenszeichen_stoerung($cfg, $jetzt);
         return array(null, 'datenordner', $v, $f);
     }
@@ -1306,7 +1364,7 @@ function pw_verarbeiten($watt, $cfg, $jetzt = null, $quelle = 'endpunkt',
         $pw_pid = isset($cfg['id']) ? (string) $cfg['id'] : null;
         $alt = pw_stand($pw_pid);
         $stale = (float) pw_zahl(isset($cfg['stale_s']) ? $cfg['stale_s'] : 180, 180.0);
-        $letzte = pw_zahl(isset($alt['quelle_ts']) ? $alt['quelle_ts'] : 0, 0.0);
+        $letzte = min((float) $jetzt, pw_zahl(isset($alt['quelle_ts']) ? $alt['quelle_ts'] : 0, 0.0));     // auch nach einer zurueckgestellten Uhr
 
         if ($watt === null) {
             /* Kein neuer Messwert. Der letzte gilt weiter, solange er nicht
@@ -1334,12 +1392,17 @@ function pw_verarbeiten($watt, $cfg, $jetzt = null, $quelle = 'endpunkt',
          * die Meldung "UDP-Eingang fehlt" (C6) und der Zeitpunkt des letzten
          * Minutentakts (takt_ts, B8). mqtt_sig aus 1.0.3 faellt weg. */
         foreach (array('wartung_ts', 'wartung_lauf_s', 'wartung_starts',
-                       'status_zaehler', 'takt_ts',
+                       'status_zaehler', 'takt_ts', 'takt_ab',
                        'mqtt_letzte', 'mqtt_voll_ts', 'mqtt_praefix', 'mqtt_port_fehlt',
                        'volt', 'ampere', 'hertz', 'quelle_online') as $pw_bk) {
             if (isset($alt[$pw_bk])) { $neu[$pw_bk] = $alt[$pw_bk]; }
         }
-        if ($quelle === 'takt') { $neu['takt_ts'] = (int) $jetzt; }
+        if ($quelle === 'takt') {
+            /* takt_ab: seit wann der Minutentakt ohne Pause laeuft (pw_stumm()). */
+            $pw_pause = $jetzt - pw_zahl(isset($alt['takt_ts']) ? $alt['takt_ts'] : 0, 0.0);
+            if (empty($alt['takt_ab']) || $pw_pause < 0 || $pw_pause > 180) { $neu['takt_ab'] = (int) $jetzt; }
+            $neu['takt_ts'] = (int) $jetzt;
+        }
 
         /* Nebenwerte des MQTT-Weges. Sie kommen nur mit, wenn sie
          * mitgeschickt wurden - ein fehlender Wert loescht den bisherigen
@@ -1411,7 +1474,7 @@ function pw_verarbeiten($watt, $cfg, $jetzt = null, $quelle = 'endpunkt',
         /* b1 (Verbesserungsbau 30.09.2026): den letzten Alarm festhalten -
          * noch unter derselben Sperre, nach dem gespeicherten Zustand. Ein
          * Fehlschlag hier ist kein Fehlschlag des Durchlaufs (Protokoll). */
-        pw_alarm_merken($pw_pid === null ? pw_erste_id() : $pw_pid, $neu, $jetzt);
+        pw_alarm_merken($pw_pid === null ? pw_erste_id() : $pw_pid, $neu, $jetzt, $cfg);
         return array($neu, '', $versucht, $fehl);
     } finally {
         pw_sperre_geben($fh);
@@ -1534,7 +1597,7 @@ function pw_takt($stand = null)
 /** Die Tagesbilanz aller Pumpen, gewandert wie der Zustand. */
 function pw_tage_voll()
 {
-    $d = pw_json_lesen(pw_paths()['tage']);
+    $d = pw_zustand_lesen(pw_paths()['tage']);
     if (isset($d['pumpen']) && is_array($d['pumpen'])) { return $d; }
     /* Alte Form: { "tage": [ ... ] } - sie gehoert der ersten Pumpe. */
     if (isset($d['tage']) && is_array($d['tage'])) {
@@ -1569,7 +1632,7 @@ function pw_tag_ablegen($vortag, $id = null, $hoechstens = 60)
         }
     }
     $voll['pumpen'][$id] = array('tage' => $liste);
-    return pw_json_schreiben($p['tage'], $voll);
+    return pw_zustand_schreiben($p['tage'], $voll);
 }
 
 function pw_tage($anzahl = 14, $id = null)
@@ -3590,7 +3653,7 @@ function pw_endpunkt_probe($cfg = null, $puffer_s = 300)
      * Kreuz "Endpunkt antwortet nicht", ohne dass irgendetwas gemessen
      * worden waere. Unter PHP 8 dazu zwei Warnungen in der Seite. */
     if (isset($alt['ts'], $alt['ok'], $alt['text'])
-        && (time() - (int) $alt['ts']) < $puffer_s) {
+        && abs(time() - (int) $alt['ts']) < $puffer_s) {
         return array((int) $alt['ok'], (isset($alt['schl']) && is_string($alt['schl']) && $alt['schl'] !== '')
                                        ? pw_t($alt['schl']) : (string) $alt['text']);
     }
@@ -4602,7 +4665,7 @@ function pw_eigene_praefixe($voll)
 }
 
 /**
- * Das Lebenszeichen, wenn der Datenordner nicht beschreibbar ist (C5).
+ * Das Lebenszeichen, wenn sich der Zustand nirgends schreiben laesst (C5).
  * status_ok=0, dreimal (Alarmweg), nichts wird geschrieben.
  */
 function pw_lebenszeichen_stoerung($cfg, $jetzt)
@@ -5165,17 +5228,22 @@ function pw_sicherung_selbstpruefung()
  * Entscheidung 12) zaehlt erst, wenn je ein Messwert kam - ohne je eine
  * Messung ist es eine Einrichtungsfrage und kein Ausfall; dieselbe Regel wie
  * beim Ruhe-Alarm (ein Waechter, der beim Einschalten Alarm gibt, wird
- * abgeschaltet).
+ * abgeschaltet). Und erst, wenn die Pumpe nach pw_stumm() stumm ist; bis
+ * dahin aendert eine Messluecke am offenen Alarm nichts.
  *
  * Geschrieben wird NUR aus pw_verarbeiten(), also unter der Sperre des
  * Zustands, und nur, wenn sich die Lage aendert. Verglichen wird mit dem
  * offenen Alarm IN DER DATEI, nicht mit dem vorigen Befund: steht beim
  * ersten Durchlauf nach dem Update schon ein Alarm an, wird er so auch
  * aufgenommen (Beginn = erster gesehener Zeitpunkt). Wechselt ein Alarm die
- * Art (Dauerlauf -> keine Meldung), endet der eine und beginnt der andere.
+ * Art (Schaltspiel -> Dauerlauf), endet der eine und beginnt der andere.
+ * Wird die Pumpe stumm, ist der offene Alarm nur unterbrochen: er laeuft mit
+ * seiner Nummer weiter, wenn derselbe Befund zurueckkommt, und endet mit dem
+ * ersten anderen.
  *
- * Form: {"pumpen": {"<id>": {"nr": n, "aktuell": {...}, "vorher": {...}}}},
- * je Alarm nr, art (Befundkennung), beginn, ende (0 = dauert an), beiwert.
+ * Form: {"pumpen": {"<id>": {"nr": n, "aktuell": {...}, "vorher": {...},
+ * "unterbrochen": {...}}}}, je Alarm nr, art (Befundkennung), beginn, ende
+ * (0 = dauert an), beiwert. "nr" ist die hoechste vergebene Nummer.
  */
 function pw_alarm_datei() { return pw_paths()['datadir'] . '/alarm.json'; }
 
@@ -5190,12 +5258,33 @@ function pw_ist_alarm($stand)
     return true;
 }
 
+/** Ohne Messwert so lange gilt eine Pumpe als stumm: 3 x stale_s, mindestens 15 Minuten. */
+function pw_stumm_grenze($cfg)
+{
+    return max(900, 3 * (int) pw_zahl(isset($cfg['stale_s']) ? $cfg['stale_s'] : 180, 180.0));
+}
+
+/**
+ * Ist eine Pumpe stumm, die schon Messwerte geliefert hat? Alarm und Healthcheck fragen hier. 0 = nein, 2 = ja,
+ * 1 = noch offen: LoxBerry oder Minutentakt laufen erst kuerzer als die Grenze.
+ */
+function pw_stumm($cfg, $stand, $jetzt)
+{
+    $grenze = pw_stumm_grenze($cfg);
+    $ts = pw_zahl(isset($stand['quelle_ts']) ? $stand['quelle_ts'] : 0, 0.0);
+    if ($ts <= 0 || $jetzt - $ts <= $grenze) { return 0; }
+    $nachsicht = min($grenze, GESUND_NACHSICHT);
+    $lb = gesund_laufzeit();
+    $ab = pw_zahl(isset($stand['takt_ab']) ? $stand['takt_ab'] : 0, 0.0);
+    return ($lb >= 0 && $lb <= $nachsicht) || $jetzt - $ab <= $nachsicht ? 1 : 2;
+}
+
 /** Die Alarmdaten EINER Pumpe - jeder Teil geprueft, nie eine halbe Zeile. */
 function pw_alarm_lesen($id)
 {
-    $d = pw_json_lesen(pw_alarm_datei());
+    $d = pw_zustand_lesen(pw_alarm_datei());
     $e = (isset($d['pumpen'][$id]) && is_array($d['pumpen'][$id])) ? $d['pumpen'][$id] : array();
-    foreach (array('aktuell', 'vorher') as $k) {
+    foreach (array('aktuell', 'vorher', 'unterbrochen') as $k) {
         if (!isset($e[$k]) || !is_array($e[$k]) || !isset($e[$k]['art'], $e[$k]['beginn'], $e[$k]['nr'])
             || !is_string($e[$k]['art'])) {
             $e[$k] = null;
@@ -5207,29 +5296,44 @@ function pw_alarm_lesen($id)
                        'beiwert' => pw_zahl(isset($e[$k]['beiwert']) ? $e[$k]['beiwert'] : 0, 0.0));
     }
     $e['nr'] = isset($e['nr']) ? (int) pw_zahl($e['nr'], 0.0) : 0;
-    return array('nr' => $e['nr'], 'aktuell' => $e['aktuell'], 'vorher' => $e['vorher']);
+    return array('nr' => $e['nr'], 'aktuell' => $e['aktuell'], 'vorher' => $e['vorher'], 'unterbrochen' => $e['unterbrochen']);
 }
 
 /** Aus pw_verarbeiten(), unter der Sperre des Zustands. */
-function pw_alarm_merken($id, $neu, $jetzt)
+function pw_alarm_merken($id, $neu, $jetzt, $cfg)
 {
     $art = pw_ist_alarm($neu) ? (string) $neu['befund'] : '';
+    if ($art === PW_STILL && pw_stumm($cfg, $neu, $jetzt) < 2) { return true; }
     $e = pw_alarm_lesen($id);
     $akt = $e['aktuell'];
     $offen = ($akt !== null && $akt['ende'] <= 0) ? $akt['art'] : '';
     if ($offen === $art) { return true; }
-    if ($offen !== '') { $akt['ende'] = (int) $jetzt; }
-    if ($art !== '') {
+    $unt = ($e['unterbrochen'] !== null && $e['unterbrochen']['ende'] <= 0) ? $e['unterbrochen'] : null;
+    if ($offen !== '' && $art === PW_STILL) {
+        $unt = $akt;
+    } elseif ($offen !== '') {
+        $akt['ende'] = (int) $jetzt;
+    }
+    if ($unt !== null && $unt['art'] === $art) {
         $e['vorher'] = $akt;
-        $e['nr'] = max($e['nr'], $akt !== null ? $akt['nr'] : 0) + 1;
-        $akt = array('nr' => $e['nr'], 'art' => $art, 'beginn' => (int) $jetzt, 'ende' => 0,
-                     'beiwert' => round(pw_zahl(isset($neu['beiwert']) ? $neu['beiwert'] : 0, 0.0), 1));
+        $akt = $unt;
+        $unt = null;
+    } else {
+        if ($unt !== null && $art !== PW_STILL) { $unt['ende'] = (int) $jetzt; }
+        if ($art !== '') {
+            if ($art !== PW_STILL || $unt === null) { $e['vorher'] = $akt; }
+            $e['nr'] = max($e['nr'], $akt !== null ? $akt['nr'] : 0) + 1;
+            $akt = array('nr' => $e['nr'], 'art' => $art, 'ende' => 0,
+                         'beginn' => (int) ($art === PW_STILL ? $neu['quelle_ts'] : $jetzt),
+                         'beiwert' => round(pw_zahl(isset($neu['beiwert']) ? $neu['beiwert'] : 0, 0.0), 1));
+        }
     }
     $e['aktuell'] = $akt;
-    $d = pw_json_lesen(pw_alarm_datei());
+    $e['unterbrochen'] = $unt;
+    $d = pw_zustand_lesen(pw_alarm_datei());
     if (!isset($d['pumpen']) || !is_array($d['pumpen'])) { $d['pumpen'] = array(); }
     $d['pumpen'][$id] = $e;
-    if (!pw_json_schreiben(pw_alarm_datei(), $d, 0664)) {
+    if (!pw_zustand_schreiben(pw_alarm_datei(), $d)) {
         static $gemeldet = false;
         if (!$gemeldet) {
             $gemeldet = true;
@@ -5248,7 +5352,7 @@ function pw_alarm_merken($id, $neu, $jetzt)
  * Ab Werk aus (Ausgabeart 'aus'). Angesagt wird der BEGINN eines Alarms - seit 1.0.27 jeder, auch ein beim Takt
  * schon geschlossener (pw_ansage_takt) - (Befund ungleich ok, wie
  * bei SignalBot) - nie ein Wert im Takt. Je Alarmart abwaehlbar (ansage_<befund>), hoechstens eine
- * Ansage je Pumpe und Art in 30 min (Wiederholsperre); eine gesperrte Ansage wird NICHT nachgeholt.
+ * Ansage je Pumpe und Art in 30 min (Wiederholsperre); haelt der Alarm an, wird eine gesperrte danach nachgeholt.
  * Aus dem Minutentakt, NACH dem Weg nach Loxone und nach SignalBot; beide laufen unabhaengig davon.
  * Ins Protokoll kommt nur das Ergebnis, nie der Text (Nr. 18).
  */
@@ -5326,19 +5430,12 @@ function pw_ansage_warte($fn)
 {
     $d = pw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -5434,11 +5531,11 @@ function pw_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function pw_ansage_senden($jetzt = null)
+function pw_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = pw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = pw_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -5447,6 +5544,7 @@ function pw_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= PW_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = pw_config();
         pw_ansage_token_pflegen($conf);
@@ -5460,12 +5558,14 @@ function pw_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { pw_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             pw_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && pw_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { pw_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -5511,9 +5611,17 @@ function pw_ansage_text($art, $pumpe)
 
 function pw_ansage_datei() { return pw_paths()['datadir'] . '/ansage.json'; }
 
+/** Ist dieser offene Alarm schon angesagt oder an SignalBot gemeldet (pw_ansage_takt())? */
+function pw_ansage_gemeldet($id, array $a)
+{
+    $s = json_decode(meld_merker_lesen(pw_ansage_datei()), true);
+    return isset($s['pumpen'][$id]) && (int) $s['pumpen'][$id] >= $a['nr'] && empty($s['aus'][$id][$a['art']]);
+}
+
 /**
  * Aus dem Minutentakt. Rueckgabe array(versucht, gescheitert). Der Merker ansage.json haelt je Pumpe
- * die Nummer des zuletzt behandelten Alarms und die Sperre je Pumpe und Art - nie Text oder Token.
+ * die Nummer des zuletzt behandelten Alarms und die offenen Alarme, fuer deren Art kein Weg eingeschaltet ist ('aus') -
+ * nie Text oder Token.
  */
 function pw_ansage_takt($voll, $jetzt = null)
 {
@@ -5521,21 +5629,23 @@ function pw_ansage_takt($voll, $jetzt = null)
     $datei = pw_ansage_datei();
     if (!pw_ansage_an($voll) && !pw_meld_aktiv($voll)) {     // 1.0.29: auch fuer die Meldung an SignalBot
         /* Aus: nichts sagen, nichts merken - sonst kaemen beim Einschalten alte Alarme. */
-        if (is_file($datei)) { @unlink($datei); }
+        meld_merker_schreiben($datei, '');
         return array(0, 0);
     }
-    $fh = @fopen(pw_paths()['datadir'] . '/ansage.lock', 'c');
+    $fh = pw_sperrdatei(pw_paths()['datadir'] . '/ansage.lock');
     if (!$fh) { return array(0, 0); }
     if (!@flock($fh, LOCK_EX | LOCK_NB)) { @fclose($fh); return array(0, 0); }
     $n = 0;
     $fehl = 0;
     try {
-        $s = pw_json_lesen($datei);
+        $s = json_decode(meld_merker_lesen($datei), true);
         $alt = (isset($s['pumpen']) && is_array($s['pumpen'])) ? $s['pumpen'] : array();
         pw_ansage_token_pflegen($voll);       // 1.0.16: schreibt nur bei einer Aenderung
         $legen = array();
         $anl = pw_ansage_anlaesse();
         $pumpen = array();
+        $aus = array();
+        $ab = array();
         foreach (pw_pumpe_ids($voll) as $id) {
             $p = pw_pumpe($voll, $id);
             $ae = pw_alarm_lesen($id);
@@ -5547,31 +5657,56 @@ function pw_ansage_takt($voll, $jetzt = null)
              * Alarm beim Minutentakt schon wieder vorbei ist. Bis 1.0.26 nur ein beim Takt noch OFFENER Alarm: eine
              * Ueberlast von 17 s zwischen zwei Takten blieb stumm. alarm.json haelt je Pumpe zwei Alarme (aktuell, vorher);
              * mehr als zwei zwischen zwei Takten kann dieser Weg nicht sehen. Ohne Merker (gerade eingeschaltet) wie
-             * bisher: nur ein offener Alarm, sonst kaemen beim Einschalten alte. Eine kleinere Nummer als die gemerkte
-             * heisst, alarm.json begann neu (Pumpe entfernt und wieder angelegt) - dann zaehlt nur der aktuelle. */
+             * bisher: nur ein offener Alarm, sonst kaemen beim Einschalten alte. Ist die hoechste vergebene Nummer kleiner
+             * als die gemerkte, begann alarm.json neu (Pumpe entfernt und wieder angelegt) - dann zaehlt nur der aktuelle. */
             $neu_alarme = array();
             if ($akt !== null) {
-                if (!isset($alt[$id]) || $akt['nr'] < $gemerkt) {
-                    if ($akt['ende'] <= 0) { $neu_alarme[] = $akt; }
+                if (!isset($alt[$id]) || $ae['nr'] < $gemerkt) {
+                    foreach (array($akt, $ae['unterbrochen']) as $x) {
+                        if ($x !== null && $x['ende'] <= 0 && !pw_signal_gemeldet($id, $x['nr'])) { $neu_alarme[] = $x; }
+                    }
                 } else {
                     foreach (array($ae['vorher'], $akt) as $x) {
                         if ($x !== null && $x['nr'] > $gemerkt) { $neu_alarme[] = $x; }
                     }
                 }
-                $pumpen[$id] = $akt['nr'];
+                $pumpen[$id] = max($akt['nr'], $ae['nr']);
             }
-            foreach ($neu_alarme as $x) {
-                $art = $x['art'];
-                if (!isset($anl[$art]) || !pw_meld_will($art, $voll)) { continue; }    // abgewaehlt (Ansage und Meldung an SignalBot, 1.0.29)
+            $lage = array();     // Art => 2 neu, 1 dauert an, 0 kein Alarm
+            $direkt = array();
+            $seit = array();
+            foreach ($neu_alarme as $x) { $lage[$x['art']] = 2; }
+            foreach (array($akt, $ae['unterbrochen']) as $x) {
+                if ($x === null || $x['ende'] > 0) { continue; }
+                $lage += array($x['art'] => 1);
+                $direkt[$x['art']] = pw_signal_gemeldet($id, $x['nr']);
+                $seit += array($x['art'] => isset($s['ab'][$id][$x['art']]) ? min($x['beginn'], $s['ab'][$id][$x['art']]) : $x['beginn']);     // Uhr zurueckgestellt
+            }
+            foreach (array_intersect_key($lage, $anl) + array_fill_keys(array_keys($anl), 0) as $art => $stand) {
+                $schl = 'alarm|' . $id . '|' . $art;
+                if (!pw_meld_will($art, $voll)) {
+                    if ($stand === 1 && empty($s['aus'][$id][$art]) && pw_ansage_anlass_sprache($art, $voll)
+                        && ansage_gesprochen($schl, $seit[$art], pw_tts($voll), pw_ansage_k())) {     // schon angesagt, gerade hoert niemand
+                        if (isset($s['ab'][$id][$art])) { $ab[$id][$art] = $s['ab'][$id][$art]; }
+                        continue;
+                    }
+                    if ($stand > 0 && empty($direkt[$art])) { $aus[$id][$art] = 1; }
+                    $stand = 0;
+                } elseif ($stand === 1 && !empty($s['aus'][$id][$art])) {
+                    $stand = 2;
+                }
+                if ($stand === 2) { $ab[$id][$art] = $jetzt; } elseif (isset($lage[$art], $s['ab'][$id][$art])) { $ab[$id][$art] = $s['ab'][$id][$art]; }
+                $weg = pw_meld_nachholen($schl, $stand, $jetzt);
+                if ($stand !== 2 && $weg === '') { continue; }
                 /* 1.0.16: Sperre und Nachtruhe stehen im Stamm. Trockenlauf und Ueberlast schaden der Pumpe, sie sprechen auch nachts. */
-                $legen[] = array('schluessel' => 'alarm|' . $id . '|' . $art, 'anlass' => $art,     // 1.0.29: Anlass fuer Haken und Meldung
+                $legen[] = array('schluessel' => $schl, 'anlass' => $art,     // 1.0.29: Anlass fuer Haken und Meldung
                                  'text' => pw_ansage_text($art, pw_pumpe_name($p)),
-                                 'dringend' => in_array($art, array(PW_TROCKEN, PW_UEBERLAST), true));
+                                 'dringend' => in_array($art, array(PW_TROCKEN, PW_UEBERLAST), true)) + ($weg !== '' ? array('weg' => $weg) : array());
                 $n++;
             }
         }
         pw_ansage_legen($legen, $jetzt);
-        if (!pw_json_schreiben($datei, array('pumpen' => $pumpen), 0600)) {
+        if (meld_merker_schreiben($datei, json_encode(array('pumpen' => $pumpen) + ($aus ? array('aus' => $aus) : array()) + ($ab ? array('ab' => $ab) : array())), 0600) === '') {
             pw_log('WARNUNG: Der Merker fuer die Ansage liess sich nicht schreiben (' . $datei . ').');
         }
     } finally {
@@ -5771,6 +5906,14 @@ function pw_signal_senden($voll, $was, $pumpe, $art, $beginn, $ende)
     return array($ok, $c, $r, $f);
 }
 
+/** Ist dieser Alarm schon ueber den HTTP-Weg an SignalBot gemeldet? */
+function pw_signal_gemeldet($id, $nr)
+{
+    $s = json_decode(meld_merker_lesen(pw_signal_datei()), true);
+    $g = isset($s['pumpen'][$id]) && is_array($s['pumpen'][$id]) ? $s['pumpen'][$id] : array();
+    return (isset($g['nr']) && (int) $g['nr'] === $nr) || (isset($g['offen']['nr']) && (int) $g['offen']['nr'] === $nr);
+}
+
 /**
  * Aus dem Minutentakt, NACH dem MQTT-Weg aller Pumpen. Rueckgabe
  * array(versucht, gescheitert). Der Merker signal.json haelt je Pumpe den
@@ -5786,16 +5929,16 @@ function pw_signal_takt($voll, $jetzt = null)
         /* Aus (oder ohne Token, das sagt der Reiter Test): nichts senden, nichts
          * merken. Ein Merker aus einer frueheren Einschaltung faellt weg - sonst
          * meldete das Wiedereinschalten Alarme aus der Zeit, in der es aus war. */
-        if (is_file($datei)) { @unlink($datei); }
+        meld_merker_schreiben($datei, '');
         return array(0, 0);
     }
-    $fh = @fopen(pw_paths()['datadir'] . '/signal.lock', 'c');
+    $fh = pw_sperrdatei(pw_paths()['datadir'] . '/signal.lock');
     if (!$fh) { return array(0, 0); }
     if (!@flock($fh, LOCK_EX | LOCK_NB)) { @fclose($fh); return array(0, 0); }
     $n = 0;
     $fehl = 0;
     try {
-        $s = pw_json_lesen($datei);
+        $s = json_decode(meld_merker_lesen($datei), true);
         $alt = (isset($s['pumpen']) && is_array($s['pumpen'])) ? $s['pumpen'] : array();
         $bremse = (isset($s['bremse']) && is_array($s['bremse'])) ? $s['bremse'] : array();
         $ergebnis = (isset($s['ergebnis']) && is_array($s['ergebnis'])) ? $s['ergebnis'] : null;
@@ -5825,15 +5968,34 @@ function pw_signal_takt($voll, $jetzt = null)
             $g = $erstmals ? array('nr' => 0, 'art' => '', 'beginn' => 0, 'ende' => 1, 'gebremst' => 0) : $alt[$id];
             foreach (array('nr', 'beginn', 'ende', 'gebremst') as $k) { $g[$k] = isset($g[$k]) ? (int) $g[$k] : 0; }
             $g['art'] = isset($g['art']) && is_string($g['art']) ? $g['art'] : '';
+            /* Ein gemeldeter Alarm, den "keine Meldung" unterbrochen hat. */
+            $unt = isset($g['offen']['nr'], $g['offen']['art'], $g['offen']['beginn']) ? $g['offen'] : null;
+            unset($g['offen']);
+            $suche = function ($nr) use ($e) {
+                foreach (array($e['aktuell'], $e['vorher'], $e['unterbrochen']) as $x) {
+                    if ($x !== null && $x['nr'] === (int) $nr) { return $x; }
+                }
+                return null;
+            };
             /* 1. Das Ende eines gemeldeten Alarms. */
             if (!$tot && $g['nr'] > 0 && $g['ende'] === 0) {
-                $ep = null;
-                foreach (array($akt, $e['vorher']) as $x) {
-                    if ($x !== null && $x['nr'] === $g['nr']) { $ep = $x; }
-                }
+                $ep = $suche($g['nr']);
                 if ($ep === null || $ep['ende'] > 0) {
                     $melden('ende', $p, $id, $g['art'], $g['beginn'], $ep !== null ? $ep['ende'] : $jetzt);
                     $g['ende'] = 1;
+                }
+            }
+            if (!$tot && $unt !== null && $g['ende'] === 1) {
+                $ep = $suche($unt['nr']);
+                $vorbei = $ep === null || $ep['ende'] > 0;
+                if ($vorbei) {
+                    $melden('ende', $p, $id, $unt['art'], $unt['beginn'], $ep !== null ? $ep['ende'] : $jetzt);
+                }
+                if ($akt !== null && $akt['nr'] === (int) $unt['nr']) {
+                    $g = array('nr' => $akt['nr'], 'art' => $akt['art'], 'beginn' => $akt['beginn'], 'ende' => $vorbei ? 1 : 0, 'gebremst' => 0);
+                    $unt = null;
+                } elseif ($vorbei) {
+                    $unt = null;
                 }
             }
             /* 1b. 1.0.27 (Entscheidung des Hausherrn 21.11.2026 "Ja, jeden Alarm ansagen", auf SignalBot erstreckt): ein
@@ -5843,6 +6005,11 @@ function pw_signal_takt($voll, $jetzt = null)
              * Ohne Merker (gerade eingeschaltet) und bei neu begonnener alarm.json (kleinere Nummer) wie bisher: nur der
              * aktuelle. Mehr als zwei Alarme zwischen zwei Takten sieht der Weg nicht (alarm.json haelt zwei). */
             $vor = $e['vorher'];
+            /* Ein frueherer Ausfall des Zaehlers waehrend desselben Alarms ist schon abgehandelt. */
+            if ($vor !== null && $akt !== null && $akt['art'] === PW_STILL
+                && $e['unterbrochen'] !== null && $vor['nr'] > $e['unterbrochen']['nr']) {
+                $vor = null;
+            }
             if (!$erstmals && $vor !== null && $vor['nr'] > $g['nr'] && ($akt === null || $vor['nr'] < $akt['nr'])) {
                 $schl = $id . '|' . $vor['art'];
                 $zuletzt = isset($bremse[$schl]) ? (int) $bremse[$schl] : 0;
@@ -5862,9 +6029,9 @@ function pw_signal_takt($voll, $jetzt = null)
                 }
             }
             /* 2. Der Beginn eines Alarms, der noch nicht gemeldet ist. */
-            if ($akt !== null && $akt['nr'] !== $g['nr']) {
-                if ($erstmals && $akt['ende'] > 0) {
-                    /* Beim Einschalten schon vorbei: nur uebernehmen. */
+            if ($akt !== null && $akt['nr'] !== $g['nr'] && ($unt === null || $akt['nr'] !== (int) $unt['nr'])) {
+                if ($erstmals && ($akt['ende'] > 0 || pw_ansage_gemeldet($id, $akt))) {
+                    /* Beim Einschalten schon vorbei oder schon gemeldet: nur uebernehmen. */
                     $g = array('nr' => $akt['nr'], 'art' => $akt['art'], 'beginn' => $akt['beginn'], 'ende' => 1, 'gebremst' => 0);
                 } else {
                     $schl = $id . '|' . $akt['art'];
@@ -5883,6 +6050,9 @@ function pw_signal_takt($voll, $jetzt = null)
                     } elseif (!$tot) {
                         $bremse[$schl] = $jetzt;
                         $melden('beginn', $p, $id, $akt['art'], $akt['beginn'], 0);
+                        if ($g['nr'] > 0 && $g['ende'] === 0) {
+                            $unt = array('nr' => $g['nr'], 'art' => $g['art'], 'beginn' => $g['beginn']);
+                        }
                         $g = array('nr' => $akt['nr'], 'art' => $akt['art'], 'beginn' => $akt['beginn'], 'ende' => 0, 'gebremst' => 0);
                         if ($akt['ende'] > 0 && !$tot) {
                             /* Zwischen zwei Takten begonnen und geendet. */
@@ -5892,6 +6062,7 @@ function pw_signal_takt($voll, $jetzt = null)
                     }
                 }
             }
+            if ($unt !== null) { $g['offen'] = $unt; }
             $pumpen[$id] = $g;
         }
         foreach ($bremse as $k => $t) {
@@ -5899,7 +6070,7 @@ function pw_signal_takt($voll, $jetzt = null)
         }
         $aus = array('pumpen' => $pumpen, 'bremse' => $bremse);
         if ($ergebnis !== null) { $aus['ergebnis'] = $ergebnis; }
-        if (!pw_json_schreiben($datei, $aus, 0600)) {
+        if (meld_merker_schreiben($datei, json_encode($aus), 0600) === '') {
             pw_log('WARNUNG: Der Merker fuer SignalBot liess sich nicht schreiben (' . $datei . ').');
         }
     } finally {
@@ -5935,7 +6106,7 @@ function pw_pruefe_signal($cfg)
     if ($c2 === 403 && strpos((string) $r2, 'GRUND=ENDPUNKT_AUS') !== false) {
         return array(0, sprintf(pw_t('PRUEF.SIGNAL_ENDPUNKT_AUS'), $ordner));
     }
-    $s = pw_json_lesen(pw_signal_datei());
+    $s = json_decode(meld_merker_lesen(pw_signal_datei()), true);
     $e = (isset($s['ergebnis']) && is_array($s['ergebnis'])) ? $s['ergebnis'] : null;
     if ($e !== null && empty($e['ok'])) {
         return array(0, sprintf(pw_t('PRUEF.SIGNAL_GESCHEITERT'), $ordner,
@@ -6106,7 +6277,7 @@ function pw_v2_haken_lage($cfg = null)
     return array($ok, $txt);
 }
 
-/** Fakten fuer den Healthcheck (gesund.php). Liest nur; eine Pumpe ist stumm ab 3 x stale_s, mindestens 15 Minuten. */
+/** Fakten fuer den Healthcheck (gesund.php). Liest nur; wann eine Pumpe stumm ist, sagt pw_stumm(). */
 function pw_gesund_lage()
 {
     $p = pw_paths();
@@ -6119,6 +6290,7 @@ function pw_gesund_lage()
     $takt = 0;
     $soll = false;
     $juengster = -1;
+    $takt_ab = 0;
     $frist = PHP_INT_MAX;
     $start = gesund_dateialter($p['datadir'] . '/dienst.pid');
     $ids = pw_pumpe_ids($cfg);
@@ -6135,13 +6307,16 @@ function pw_gesund_lage()
             continue;
         }
         $soll = $soll || $zaehler;
-        $grenze = max(900, 3 * (int) pw_zahl($pumpe['stale_s'], 180.0));
+        $grenze = pw_stumm_grenze($pumpe);
         $ts = (int) pw_zahl(isset($st['quelle_ts']) ? $st['quelle_ts'] : 0, 0.0);
         $alter = $ts > 0 ? max(0, $jetzt - $ts) : -1;
         if ($alter >= 0 && ($juengster < 0 || $alter < $juengster)) { $juengster = $alter; }
         if ($alter >= 0 && $alter <= $grenze) { continue; }
         $frist = min($frist, $grenze);
-        if (($lb >= 0 && $lb <= $grenze) || ($zaehler && $start >= 0 && $start <= $grenze)) { $noch[] = $name; } else { $stumm[] = $name; }
+        $takt_ab = max($takt_ab, (int) pw_zahl(isset($st['takt_ab']) ? $st['takt_ab'] : 0, 0.0));
+        $jung = $alter >= 0 ? pw_stumm($pumpe, $st, $jetzt) === 1
+            : ($lb >= 0 && $lb <= $grenze) || ($zaehler && $start >= 0 && $start <= $grenze);
+        if ($jung) { $noch[] = $name; } else { $stumm[] = $name; }
         if (!$zaehler) {
             $gruende['LOXONE'] = pw_t('GESUND.LOXONE');
         } elseif (isset($st['quelle_online']) && (int) $st['quelle_online'] === 0) {
@@ -6156,7 +6331,8 @@ function pw_gesund_lage()
     if (($stumm || $noch) && $dienst === null) {
         $grund = $gruende ? ' ' . implode(' ', $gruende) : '';
         if (count($stumm) + count($noch) + count($fehlt) === count($ids)) {
-            $s = gesund_b_alter('MESSUNG', $juengster, $frist, null, $soll ? $start : -1);
+            $seit = $juengster >= 0 ? ($takt_ab > 0 ? max(0, $jetzt - $takt_ab) : -1) : ($soll ? $start : -1);
+            $s = gesund_b_alter('MESSUNG', $juengster, $frist, null, $seit);
             if ($s !== null) { $b[] = array($s[0], $s[1] . $grund); }
         } else {
             $b[] = array($stumm ? 4 : 6, gesund_t('STUMM', gesund_aufzaehlung($stumm ? $stumm : $noch)) . $grund);
@@ -6678,13 +6854,26 @@ function pw_meld_aktiv($cfg = null)
 function pw_meld_will($a, $cfg = null)
 {
     if ($cfg === null) { $cfg = pw_config(false); }
-    return pw_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(pw_meld_block($cfg), (string) $a);
+    return (pw_ansage_anlass_sprache($a, $cfg) && ansage_hoerbar(pw_tts($cfg), pw_ansage_regeln($cfg), pw_ansage_k())) || meld_anlass_an(pw_meld_block($cfg), (string) $a);
 }
 
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function pw_meld_k()
 {
     return pw_ansage_k();
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function pw_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = pw_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = pw_config(false);
+        $a = substr((string) strrchr($s, '|'), 1);
+        return array('block' => pw_meld_block($c), 'm' => pw_meld_block($c)['sperre_min'], 'a' => pw_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'anlass' => $a, 'ansage' => pw_ansage_anlass_sprache($a, $c) && ansage_hoerbar(pw_tts($c), pw_ansage_regeln($c), pw_ansage_k()));
+    });
 }
 
 /** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */

@@ -233,7 +233,7 @@ foreach ($pw_ids as $pw_id) {
                              pw_pumpe_name($pw_p)), $pw_laut);
             continue;
         }
-        /* C5 (1.0.4): 'datenordner' heisst: nicht beschreibbar. Das
+        /* C5 (1.0.4): 'datenordner' heisst: nirgends beschreibbar. Das
          * Lebenszeichen mit status_ok=0 ist dann schon hinaus
          * (pw_verarbeiten); hier stehen Grund, Protokollzeile und rc 1. */
         $pw_schreibfehler[] = $pw_id;
