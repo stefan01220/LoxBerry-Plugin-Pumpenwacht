@@ -24,7 +24,8 @@
  *     "abgelehnt: <Grund>", vom Empfaenger nie retained).
  *   - Drosselung: je Schluessel (Anlass und Geraet) eine Sperre (Vorgabe 60 min, je Eintrag ueberschreibbar), "wieder
  *     da" nur nach einer gesendeten Stoerung (nur_nach), hoechstens MELD_JE_STUNDE Nachrichten je Stunde und Linie;
- *     was die Bremse zurueckhaelt, nennt die naechste Nachricht in einer Sammelzeile. Die Nachtruhe stellt SignalBot.
+ *     was die Bremse zurueckhaelt, nennt die naechste Nachricht in einer Sammelzeile. Dringendes geht trotzdem hinaus,
+ *     je Schluessel hoechstens einmal in der Stunde. Die Nachtruhe stellt SignalBot.
  *   - Formular (meld_formular_html/-lesen), Zeile im Reiter Test (meld_pruefzeile), Testmeldung (meld_testmeldung),
  *     Knoten fuer das Sicherungsmodul (meld_sicherung_knoten).
  *
@@ -1016,9 +1017,16 @@ function meld_regel_senden(array $eintraege, array $b, array $k)
         }
         if (!$wahl) { return array(null, array($einzeln, array(), false, 0, false)); }
         if (count($st['b']) >= MELD_JE_STUNDE) {
-            foreach ($wahl as $e) { $einzeln[$e['schluessel']] = 'BREMSE'; }
-            $st['r'] += count($wahl);
-            return array($st, array($einzeln, array(), false, 0, true));
+            $vor = array();     // Dringendes geht an der Bremse vorbei, je Schluessel hoechstens einmal in der Stunde, gleich wie kurz die Sperre ist
+            foreach ($wahl as $e) {
+                $s = $e['schluessel'];
+                $z = isset($st['z'][$s]) && is_int($st['z'][$s]) ? $st['z'][$s] : 0;
+                if (!empty($e['dringend']) && ($jetzt < $z || $jetzt - $z >= 3600)) { $vor[] = $e; continue; }
+                $einzeln[$s] = 'BREMSE';
+                $st['r']++;
+            }
+            if (!$vor) { return array($st, array($einzeln, array(), false, 0, true)); }
+            $wahl = $vor;
         }
         $dringend = false;
         $texte = array();
@@ -1240,6 +1248,12 @@ function meld_selbsttest()
     // Bremse: hoechstens MELD_JE_STUNDE je Stunde, dann Sammelzeile
     for ($i = 0; $i < 12; $i++) { meld_regel_senden(array(array('schluessel' => 'ausfall|n' . $i, 'text' => 'N' . $i)), $bl, $k); }
     $pruef('bremse', count($gesendet), MELD_JE_STUNDE);
+    $r = meld_regel_senden(array(array('schluessel' => 'ausfall|dr', 'text' => 'Trocken', 'dringend' => true, 'sperre_min' => 0), array('schluessel' => 'ausfall|n20', 'text' => 'N20')), $bl, $k);
+    $j = json_decode($gesendet[count($gesendet) - 1][1], true);
+    $pruef('dringend an der bremse vorbei', array(count($gesendet), $r['einzeln'], strtok($j['text'], "\n"), $j['dringend']),
+           array(MELD_JE_STUNDE + 1, array('ausfall|dr' => '', 'ausfall|n20' => 'BREMSE'), 'Trocken', 1));
+    $r = meld_regel_senden(array(array('schluessel' => 'ausfall|dr', 'text' => 'Trocken', 'dringend' => true, 'sperre_min' => 0)), $bl, $k);
+    $pruef('dringend nur einmal je stunde', array($r['regel'], count($gesendet)), array('BREMSE', MELD_JE_STUNDE + 1));
     $uhr += 3601;
     $r = meld_regel_senden(array(array('schluessel' => 'ausfall|z', 'text' => 'Z')), $bl, $k);
     $j = json_decode($gesendet[count($gesendet) - 1][1], true);
